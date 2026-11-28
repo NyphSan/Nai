@@ -1,0 +1,4 @@
+Pillow
+websocket-client
+openpyxl
+pypdf

@@ -1,0 +1,1438 @@
+{
+  "kind": "sanitized-development-snapshot",
+  "files": [
+    {
+      "path": ".gitignore",
+      "sha256": "3e2ea91f5c98316b5a4af721752becd0a33bba233b5bb395bf11e1c5e6c09c52",
+      "bytes": 320
+    },
+    {
+      "path": "README.md",
+      "sha256": "eb39cd1429c0dfacb673d5fd4aee220a7e0329ac7cc42ca2a8c17cf92bc790d3",
+      "bytes": 3143
+    },
+    {
+      "path": "docs/EXPORT.md",
+      "sha256": "6b1b502a4b4e734133638b109e65da53e66354175e8d2484fff5c415654e138f",
+      "bytes": 1026
+    },
+    {
+      "path": "docs/LOCAL_CONFIGURATION.md",
+      "sha256": "0607d571facb000d131863185ae9d038da7796cc309f624f4f6c094e85b2ee6f",
+      "bytes": 2132
+    },
+    {
+      "path": "examples/local-settings.example.json",
+      "sha256": "9d19c7e69a09158327f254613cbb526f92643ae70cb6acc54be25042aed5c5f6",
+      "bytes": 330
+    },
+    {
+      "path": "legacy/README.md",
+      "sha256": "563cdceca2fd2d7f6794bacdaadf64cd3a11c9aa6c0ae76ad456515748c9da3d",
+      "bytes": 333
+    },
+    {
+      "path": "legacy/companion_actions_mcp.py",
+      "sha256": "a8fe52f3991ded7b2178d53d32d6cd0fcf6004c7756a6a78f12abee709ca0b4b",
+      "bytes": 43011
+    },
+    {
+      "path": "legacy/companion_context_mcp.py",
+      "sha256": "e104302c0467b222dffc9a1b42e03b8a995faf04e2fbe6ff46cb90c107d83082",
+      "bytes": 12073
+    },
+    {
+      "path": "plugins/gptniang-core/.codex-plugin/plugin.json",
+      "sha256": "2c785a3af09c5742aaf1ade9831cd0c6c2adc36cb702555de9003375ab194b76",
+      "bytes": 582
+    },
+    {
+      "path": "plugins/gptniang-core/.mcp.example.json",
+      "sha256": "28fda50749ec566a78085955873d86374576a308b0d01bb7b4d0a26f851bdea4",
+      "bytes": 336
+    },
+    {
+      "path": "plugins/gptniang-core/admin_bilibili.py",
+      "sha256": "26776225c55204c0a04747bead4ec8e3551ca3794023bf7a59139aad2e54bb9a",
+      "bytes": 9836
+    },
+    {
+      "path": "plugins/gptniang-core/admin_config.py",
+      "sha256": "40e1150b653c219db5a0f123af07584d4db0b479030ce8abeb7f6cfc15891efa",
+      "bytes": 26730
+    },
+    {
+      "path": "plugins/gptniang-core/admin_logs.py",
+      "sha256": "62a6ba02d2e8dbf5209f9463216a51e8539edb4c4ef6246729cd3ef41b05f74a",
+      "bytes": 19023
+    },
+    {
+      "path": "plugins/gptniang-core/admin_panel.html",
+      "sha256": "175d02630c8b92acc4afbfd10e04930ca31ad9d6f36dd3b3f2c6432f3da77282",
+      "bytes": 119760
+    },
+    {
+      "path": "plugins/gptniang-core/admin_services.py",
+      "sha256": "f2c8ad238a4f3bee6b5a2c40375b84e9ee2da7014c8471b91a825eef8ecdd14e",
+      "bytes": 36273
+    },
+    {
+      "path": "plugins/gptniang-core/agent_panel.html",
+      "sha256": "ed9696561f0030afbd524247e6b520e949d4139121180bae4911834701b4c037",
+      "bytes": 15047
+    },
+    {
+      "path": "plugins/gptniang-core/bridge.py",
+      "sha256": "44f666331d5ee43d0623899d5846566315721b1670f1f1af74f217d605bb23b0",
+      "bytes": 32109
+    },
+    {
+      "path": "plugins/gptniang-core/bridge_node.mjs",
+      "sha256": "d6d6416a1ce21cb651208a7edea57f67df4fc7a3c99ff71162a1417b1c54dd02",
+      "bytes": 2681
+    },
+    {
+      "path": "plugins/gptniang-core/client.py",
+      "sha256": "b3af655745bef29a34bebeb9d08b8f1fe85f37375fec7f1cd954224c3c47ae26",
+      "bytes": 3752
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/app.js",
+      "sha256": "596f98d322a27b6298c06a547d4d1a1f2034410930333acb83afd7e424c8bec3",
+      "bytes": 9516
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/assets/bg-dream.svg",
+      "sha256": "6e78252fd5b7b90514d3d63c672bac24289f7b61296e3f77723a68bb6e3d13fe",
+      "bytes": 307
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/assets/nai-blink-cut.svg",
+      "sha256": "6e78252fd5b7b90514d3d63c672bac24289f7b61296e3f77723a68bb6e3d13fe",
+      "bytes": 307
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/assets/nai-curious-cut.svg",
+      "sha256": "6e78252fd5b7b90514d3d63c672bac24289f7b61296e3f77723a68bb6e3d13fe",
+      "bytes": 307
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/assets/nai-cutout.svg",
+      "sha256": "6e78252fd5b7b90514d3d63c672bac24289f7b61296e3f77723a68bb6e3d13fe",
+      "bytes": 307
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/data.js",
+      "sha256": "a514c7c61fd5a1cbe0a7455564faae6eed21c676aa95f799740b875b4c54b6ed",
+      "bytes": 33134
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/index.html",
+      "sha256": "245307d63126d1ef048ca24ed677b266684672a76d7edf0f69e647beeb277c48",
+      "bytes": 7595
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/question.css",
+      "sha256": "a1f172b83c4b9f21a275ca7aa1cb2388d99c6265b93712b5137ba5ca91f96edb",
+      "bytes": 1368
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/question.js",
+      "sha256": "5fd3a7a29d3f9826bed30584d84778d7c7adf94fb8d7b8855a5d557836c445bf",
+      "bytes": 7341
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/styles.css",
+      "sha256": "dfe5c9dc8d9857cf1c71f97511e1309665173f06714d0fd33d14cf9c6a467a05",
+      "bytes": 28861
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/wake.css",
+      "sha256": "01339e959423465dbd888cceb9ce5431d6143e0dbeae542db65329ac5dba5ec0",
+      "bytes": 6883
+    },
+    {
+      "path": "plugins/gptniang-core/companion_home/wake.js",
+      "sha256": "cfd04f4276c1585df7398ec3707664f5c49b83637b37a8c1bca477aed9a1d0f8",
+      "bytes": 27180
+    },
+    {
+      "path": "plugins/gptniang-core/desktop_hook.ps1",
+      "sha256": "9d810c894b2a5e06155a3d5b118648b673f97561793994011846dcdfdc51f2dd",
+      "bytes": 1903
+    },
+    {
+      "path": "plugins/gptniang-core/desktop_hook.py",
+      "sha256": "8fcc34535ef120f0fb3ef7a216f0655376259530a72ec2954bb855fccd2138cb",
+      "bytes": 37514
+    },
+    {
+      "path": "plugins/gptniang-core/learning_home_fragment.html",
+      "sha256": "b68ee80d292b8bf3b6d898e9d7f96f4ffcd96650b8edfc2f157ee0de0937083e",
+      "bytes": 2554
+    },
+    {
+      "path": "plugins/gptniang-core/learning_home_ui.js",
+      "sha256": "17fc65043f19277d25b49d756c7cd8253173510caf241632ecd14a6b1c8d6a43",
+      "bytes": 48051
+    },
+    {
+      "path": "plugins/gptniang-core/persona_adjustments.py",
+      "sha256": "95de168415dc6c5ff91450777440ebcb938bb2ed66f425579f8f1ebb06449bb2",
+      "bytes": 15506
+    },
+    {
+      "path": "plugins/gptniang-core/persona_appearance.py",
+      "sha256": "c8c7f257b633f34ae684e67dfc534499f892958dfc2b4707a86287d6485a316e",
+      "bytes": 3815
+    },
+    {
+      "path": "plugins/gptniang-core/persona_attachments.py",
+      "sha256": "30243d46cdfa9ad78758525182071a71488fd775dc2ea42cf613c1aa13878a6b",
+      "bytes": 5472
+    },
+    {
+      "path": "plugins/gptniang-core/persona_daily_experiences.py",
+      "sha256": "b46c0628629f1594cd9b1ffef6e64deb81a54196d3e772221c9baf2892079bdc",
+      "bytes": 14925
+    },
+    {
+      "path": "plugins/gptniang-core/persona_experiences.html",
+      "sha256": "3d23eb9da7443ad7ab8930d78ab4808f025685d4e7cab043dcb3ce0c3a1620be",
+      "bytes": 8650
+    },
+    {
+      "path": "plugins/gptniang-core/persona_experiences.py",
+      "sha256": "c93239f26decd1d75aed6a4b9c8298a296dfcf86b07b808a2380920012d24241",
+      "bytes": 10104
+    },
+    {
+      "path": "plugins/gptniang-core/persona_feedback.py",
+      "sha256": "417a5b08a5196ab9fb3406adca8b5c31165613f28e0d3866c86f0caf2bf96aac",
+      "bytes": 3239
+    },
+    {
+      "path": "plugins/gptniang-core/persona_growth.py",
+      "sha256": "3a097b84dd98ef7d6805530bc73fab8a7f014cbd8e05043034f53d05144a93c7",
+      "bytes": 5277
+    },
+    {
+      "path": "plugins/gptniang-core/persona_learning_home.py",
+      "sha256": "a0edf7b90832ccff842290b1e6a19a518b73d2789d1b21ede2e0744d03ba1154",
+      "bytes": 30099
+    },
+    {
+      "path": "plugins/gptniang-core/persona_own_questions.py",
+      "sha256": "a712e28aef341910e22f5d3525f32e1f764ed6bade9b5a2ee933e107df072c3b",
+      "bytes": 14174
+    },
+    {
+      "path": "plugins/gptniang-core/persona_panel.html",
+      "sha256": "fe9993a299fe97c0d533c5c6445f925a9d2988d0b7bf063053617784e96a23d5",
+      "bytes": 55718
+    },
+    {
+      "path": "plugins/gptniang-core/persona_personal_learning.py",
+      "sha256": "ad0d2971d5cb8057e68884b820bd1a71cd9e921279b56829fdcacc429f8a8548",
+      "bytes": 37016
+    },
+    {
+      "path": "plugins/gptniang-core/persona_question_clue.py",
+      "sha256": "c25731a0eadc8f7a365ca85ce878dd68d8a57ae73753a55266386ce732e9b87f",
+      "bytes": 1250
+    },
+    {
+      "path": "plugins/gptniang-core/persona_repair_service.py",
+      "sha256": "935f6a0c1b66c1bcdf03ef2e6e3fed30293f891fbe16720a5ed4365e41174e8e",
+      "bytes": 12770
+    },
+    {
+      "path": "plugins/gptniang-core/persona_repairs.py",
+      "sha256": "74068c9d0961b1c749810b49244fd6ddda94b8aea7486a912606a3a1f6f1331e",
+      "bytes": 23645
+    },
+    {
+      "path": "plugins/gptniang-core/persona_review.py",
+      "sha256": "b6512bc2719ae84553198ebfb9708090de4d47bf8faf0e8d4f2cc50d189fa670",
+      "bytes": 2223
+    },
+    {
+      "path": "plugins/gptniang-core/persona_status.py",
+      "sha256": "7338798ba6e443721af86739f7bc411ced2e5decfdadef5d0350dc44d4145081",
+      "bytes": 47438
+    },
+    {
+      "path": "plugins/gptniang-core/persona_task_files.py",
+      "sha256": "5961faa831b37855a04d2fe1893a60aa564e382d333c111922082caba89c0c04",
+      "bytes": 13904
+    },
+    {
+      "path": "plugins/gptniang-core/persona_trial.py",
+      "sha256": "af875062bda3baf254b286dc5d95cc3c19c5f950049b88f5b0734160c08989ce",
+      "bytes": 1074
+    },
+    {
+      "path": "plugins/gptniang-core/persona_wake_history.py",
+      "sha256": "67060049a602f257e3a0ac584f1038d6da89e4a1653d88b07ff79a50a76aec36",
+      "bytes": 42624
+    },
+    {
+      "path": "plugins/gptniang-core/server.py",
+      "sha256": "e02f131e4758c8ce859b1cab0ee4d97dcfd956395cdd11e306ef5ddfa9cb188e",
+      "bytes": 15099
+    },
+    {
+      "path": "plugins/gptniang-core/skills/gptniang-core/SKILL.md",
+      "sha256": "0ca7f79824aa3539a76d334b758b1b4723aaeeb515276092ed9a40238a8e3d93",
+      "bytes": 3444
+    },
+    {
+      "path": "plugins/gptniang-core/test_web_password.py",
+      "sha256": "4206179d5472b15fab590de645be2c457df9f964cf8d14aa38cdb6eaf2b1fa11",
+      "bytes": 3769
+    },
+    {
+      "path": "plugins/gptniang-core/visible_panel.py",
+      "sha256": "5f9aa88ab9dc390c19770e178d362acae348b23acf0cd2cd642bf45ea68eb6ab",
+      "bytes": 71500
+    },
+    {
+      "path": "plugins/gptniang-core/web_login.html",
+      "sha256": "39f6c7c468532ffbf4c83b24c94f85d1fec41309485be4500c82c649a626e03c",
+      "bytes": 2442
+    },
+    {
+      "path": "plugins/gptniang-core/web_password.py",
+      "sha256": "b8f3527dce63795235355d01223f03fcbb954002b9b017270d9f494ab2cb7381",
+      "bytes": 2082
+    },
+    {
+      "path": "plugins/gptniang-core/web_service.py",
+      "sha256": "e4a5afc28c2002029eb7203d271fe3988379bf210423d8a6c844e526d62d2863",
+      "bytes": 5686
+    },
+    {
+      "path": "plugins/gptniang-core/web_service_state.py",
+      "sha256": "810ac5901e634bd36ea0f0aa866350279b0c2d67b384df24ad290e8cb98e2924",
+      "bytes": 2269
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "2ba8941d81c157d5baa6fa77e9ff5ffa96c5bca94ecb6bfe06ead64e8c158d87",
+      "bytes": 43
+    },
+    {
+      "path": "scripts/check_source.py",
+      "sha256": "d335221d8e477e0d338b3850b1f5af933c1982746b82adb54f55a325ad2da2cf",
+      "bytes": 1025
+    },
+    {
+      "path": "tools/companion-runtime/companion-capabilities/nai-drawing/provider.mjs",
+      "sha256": "4b2c9ff9f1519ff8eba8bd7bd89e2b56334745ed9acd0d8ff3c9289978a3af32",
+      "bytes": 181
+    },
+    {
+      "path": "tools/companion-runtime/companion-capabilities/nai-qzone/provider.mjs",
+      "sha256": "edf0de04bc311bf8018932da78993f23aa85d7d207195eaab6a5cf0cb50a3ac8",
+      "bytes": 266
+    },
+    {
+      "path": "tools/companion-runtime/companion-capabilities/nai-vision/provider.mjs",
+      "sha256": "74c807f00b9d694b03cb0366b3a8ec2455640a0e5321f2590b7c18106823833d",
+      "bytes": 432
+    },
+    {
+      "path": "tools/companion-runtime/companion_actor_action_bridge.mjs",
+      "sha256": "a1280c2e26d6b1a2165519e444f4a66ab981f15e61a44f41a19be9dad687597d",
+      "bytes": 22783
+    },
+    {
+      "path": "tools/companion-runtime/companion_actor_tools.py",
+      "sha256": "5e59107a6dafb96142ed42a99240b0eee82cc7032c12e757bdd1a83e78553e27",
+      "bytes": 32747
+    },
+    {
+      "path": "tools/companion-runtime/companion_appearance_assets.py",
+      "sha256": "b30f6e8b5e1af2753716fae90770f030682680c5a5f9bbff0a67197812040905",
+      "bytes": 18568
+    },
+    {
+      "path": "tools/companion-runtime/companion_appearance_context.mjs",
+      "sha256": "037cf7d255d3127d9048cf9f05698d999c0c86e2632247a2e28f2f142a0f064c",
+      "bytes": 2322
+    },
+    {
+      "path": "tools/companion-runtime/companion_appearance_vision.py",
+      "sha256": "4e102bb4838946bf202b7f87095f7c83402acec8fcd967bc55c26737c16b28e2",
+      "bytes": 20216
+    },
+    {
+      "path": "tools/companion-runtime/companion_attachment_registry.mjs",
+      "sha256": "e5d9cc31982fa69a0a8660af6fa36f62a3eba7608dfe2f86d175a52ef5e973b7",
+      "bytes": 23854
+    },
+    {
+      "path": "tools/companion-runtime/companion_autonomous_delivery.mjs",
+      "sha256": "4d2b5084ddb94298c981b0a01da599c6a32f1077158ce9a11695bfc8ac92f84d",
+      "bytes": 11456
+    },
+    {
+      "path": "tools/companion-runtime/companion_bilibili_auth.py",
+      "sha256": "ce586075ec9c23f2122c8d96fba511d7d1fa2811f3cc611fb6c17ad53afa5dd7",
+      "bytes": 19543
+    },
+    {
+      "path": "tools/companion-runtime/companion_bilibili_content.py",
+      "sha256": "0d0b7ec831b10d3f42d61af42fe5d4919db0f6f5676a043d56ea12f2cf0043cd",
+      "bytes": 6228
+    },
+    {
+      "path": "tools/companion-runtime/companion_bilibili_read.py",
+      "sha256": "5d45104088a9270ae419fba32167b3ebf38b93b640cf33988bc1b62d6d183fc6",
+      "bytes": 13469
+    },
+    {
+      "path": "tools/companion-runtime/companion_brain.mjs",
+      "sha256": "125be434cf2b8b5468263826ba776ae2095771518aa8b02cc09970640b7125e5",
+      "bytes": 12425
+    },
+    {
+      "path": "tools/companion-runtime/companion_brain.py",
+      "sha256": "247bf82aee74dff6f1b901e969c7db8cdd92306e4c12be927fe333282f25e787",
+      "bytes": 16672
+    },
+    {
+      "path": "tools/companion-runtime/companion_brain_character.mjs",
+      "sha256": "6e2d1228982200df6d9f498ffad8a0a00e9092aa63aaebfde9135e8c6709784f",
+      "bytes": 1527
+    },
+    {
+      "path": "tools/companion-runtime/companion_brain_scene.mjs",
+      "sha256": "7bf299a9b0124db58e2cd248f5318b6134478bdf0e140571718929b50cd8b69f",
+      "bytes": 7134
+    },
+    {
+      "path": "tools/companion-runtime/companion_brain_state.mjs",
+      "sha256": "fcab250f891525c962e6dd5ddce7f323df50395f5d48def8c423b87a0ce99e5d",
+      "bytes": 5485
+    },
+    {
+      "path": "tools/companion-runtime/companion_brain_state.py",
+      "sha256": "5f01458f521017e6a882f733d872e40a6388e0b375ac01b17aeaf352f31c5eea",
+      "bytes": 8074
+    },
+    {
+      "path": "tools/companion-runtime/companion_capability_errors.mjs",
+      "sha256": "714373ea6529b198a3ce2f110747b0a8c4d1be95ddd4f28c27b8cffa8ba22f79",
+      "bytes": 267
+    },
+    {
+      "path": "tools/companion-runtime/companion_capability_host.mjs",
+      "sha256": "c391baea553134032e863b833c30da2ab69d7d8beffb6c2be2ea63272c64990c",
+      "bytes": 5632
+    },
+    {
+      "path": "tools/companion-runtime/companion_capability_registry.mjs",
+      "sha256": "d3f4486612d07ce76767b7557d512466d8f2de3f177b98d4b0324ef03025b642",
+      "bytes": 6411
+    },
+    {
+      "path": "tools/companion-runtime/companion_character_config.mjs",
+      "sha256": "4728b72b4c9e121427452201b6de8592d7645cad3465a78221b816737f21520d",
+      "bytes": 1454
+    },
+    {
+      "path": "tools/companion-runtime/companion_character_transport.py",
+      "sha256": "4f5f929f0cfcb64ba4a2bec166d50ebe514bf83ceac48a36643d45f908adc97c",
+      "bytes": 37424
+    },
+    {
+      "path": "tools/companion-runtime/companion_character_turn.mjs",
+      "sha256": "41018197c544b13821beb38b1a7f35073d887a71ff7a4af4184e19c24d60ab22",
+      "bytes": 49624
+    },
+    {
+      "path": "tools/companion-runtime/companion_chat_learning.mjs",
+      "sha256": "c2e8616d793f0b31c170a1697afe9f1058e24e0a8612a666a78aab4303543171",
+      "bytes": 4079
+    },
+    {
+      "path": "tools/companion-runtime/companion_codex_execute.py",
+      "sha256": "8bafafb1821c25cef39466c8ac234c205f3336af0b80e363834aa45d096fe1c7",
+      "bytes": 26212
+    },
+    {
+      "path": "tools/companion-runtime/companion_codex_executor.mjs",
+      "sha256": "b29d1514ad0a5c274378b5712029ebaee0b86d5a69be0929cc4bf6fb476d667f",
+      "bytes": 22839
+    },
+    {
+      "path": "tools/companion-runtime/companion_codex_intake.mjs",
+      "sha256": "c324c5176c33c1a14ea2b625e37541eaa473153e0f74a8a75f6ef6df6774fc08",
+      "bytes": 14480
+    },
+    {
+      "path": "tools/companion-runtime/companion_codex_recovery.mjs",
+      "sha256": "3f950c4f94f7e711253af2f1a406edf2cf536fa061bf22a61f032591fd73a612",
+      "bytes": 8179
+    },
+    {
+      "path": "tools/companion-runtime/companion_codex_return.mjs",
+      "sha256": "b8ee601bf1fd6650924d9ad98ca11cf8551e03147e78a03285129bd9e1e1e882",
+      "bytes": 7730
+    },
+    {
+      "path": "tools/companion-runtime/companion_continuity.py",
+      "sha256": "11217396ddf3582de8f26173363f3fff0904e5b7db50bffe578149c8b2011f1e",
+      "bytes": 16328
+    },
+    {
+      "path": "tools/companion-runtime/companion_daily_learning.mjs",
+      "sha256": "ee30471fb826ae78fb31d399af627f642a7ab17a7f99554a141b09eb1c552f19",
+      "bytes": 3432
+    },
+    {
+      "path": "tools/companion-runtime/companion_daily_learning.py",
+      "sha256": "245204e151033168f84476c4ce29b3a68849e74f613b41ed99d2fa8b8695dcb4",
+      "bytes": 130567
+    },
+    {
+      "path": "tools/companion-runtime/companion_daily_mood.mjs",
+      "sha256": "71ec1deb029dee5fe828b5c657e1ed37fc62fb99d86d11e2110c1532b7cbfa07",
+      "bytes": 35493
+    },
+    {
+      "path": "tools/companion-runtime/companion_daily_rule_model.py",
+      "sha256": "f16a5faec5df6b37033d18d1d5c36f9b9929ffe693b44dd5cbc3427ad1928ba4",
+      "bytes": 13253
+    },
+    {
+      "path": "tools/companion-runtime/companion_deferred_adapter.mjs",
+      "sha256": "b647f9549d410b483139b18a4e23b5c2a102819a39d8c30f63c79cda06cef046",
+      "bytes": 22157
+    },
+    {
+      "path": "tools/companion-runtime/companion_deferred_tasks.mjs",
+      "sha256": "3a5dddfa331ce2d1cc960ffbe6c800ae8026c0ff1ff9d5b72284258772dac130",
+      "bytes": 41391
+    },
+    {
+      "path": "tools/companion-runtime/companion_dialogue_prompt.py",
+      "sha256": "3ab79e26de3a73ddc98bbd760630ba89cf088d3bf1aedbaf47d6df38e2d37143",
+      "bytes": 2733
+    },
+    {
+      "path": "tools/companion-runtime/companion_dialogue_scene.mjs",
+      "sha256": "30e9ad01c4a8822459ea6562260046bf1daed3d4a1a7dcbb3e805b095026187d",
+      "bytes": 8250
+    },
+    {
+      "path": "tools/companion-runtime/companion_dialogue_state.py",
+      "sha256": "25ef93f35e946794e007a78a88b1db07179c4e4c789d3d666ec26f0af22c8320",
+      "bytes": 5310
+    },
+    {
+      "path": "tools/companion-runtime/companion_drawing_edit_request.mjs",
+      "sha256": "74ebe4f706363d30ef9e9f2d4538a50dbcedd417d1b9f0c1a5c271fe2a1d8e33",
+      "bytes": 25385
+    },
+    {
+      "path": "tools/companion-runtime/companion_drawing_references.mjs",
+      "sha256": "d7dbbedb12900d1f3666b6b70bee40f4c634d36322a04c3c4c9c6bef68af71c2",
+      "bytes": 10955
+    },
+    {
+      "path": "tools/companion-runtime/companion_drawing_turn_context.mjs",
+      "sha256": "c989e4c673b21c36d25eb90433354d956c8bd7da3a1ee16c8b9879b7c47c29d2",
+      "bytes": 5534
+    },
+    {
+      "path": "tools/companion-runtime/companion_episode_archive.py",
+      "sha256": "479d9fa2b0a6e83adeb0ddea73f40af143e137f268bb2d1a9f21e7ef058c069b",
+      "bytes": 38271
+    },
+    {
+      "path": "tools/companion-runtime/companion_episode_context.mjs",
+      "sha256": "682370b5c859cb3f116983fd8329993c8729361fe0cb9afd46594da9a155dc23",
+      "bytes": 8943
+    },
+    {
+      "path": "tools/companion-runtime/companion_episode_finalizer.mjs",
+      "sha256": "94a75c6c7487cc33a23d4df5174db36657ecd9383563a35205f3a04245d40c26",
+      "bytes": 1475
+    },
+    {
+      "path": "tools/companion-runtime/companion_episode_maintenance.mjs",
+      "sha256": "c036f561863dd6ced8091e1d6eba5a6e7bed35df1c3c4b3914729cded73114f8",
+      "bytes": 2755
+    },
+    {
+      "path": "tools/companion-runtime/companion_episode_maintenance.py",
+      "sha256": "d92b1d930d437d117c1d77fd22ea411664362d7f5c64d6cb34527998583f2395",
+      "bytes": 5981
+    },
+    {
+      "path": "tools/companion-runtime/companion_error_boundary.mjs",
+      "sha256": "3dc80b658cc297e8cab2696259e460446088395b566dc0282ce0d74c0d3e239d",
+      "bytes": 1896
+    },
+    {
+      "path": "tools/companion-runtime/companion_errors.py",
+      "sha256": "d14385da1fc49df475b4bdee31668971fb6003415c732aad99220355f3676624",
+      "bytes": 2320
+    },
+    {
+      "path": "tools/companion-runtime/companion_event_fifo.mjs",
+      "sha256": "a9584412b1766a23a5c4c1ac111607cd656d167f191e10f38ab378253f45b8dc",
+      "bytes": 16914
+    },
+    {
+      "path": "tools/companion-runtime/companion_event_turn.mjs",
+      "sha256": "5efb5da6bb88059f849e5bfcb9885b1d2d7fc8b92ed7756a92073cd5b7aded0d",
+      "bytes": 12634
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience.mjs",
+      "sha256": "8580524b2d7bb1802c39481093aa3c9e62ac4d8b0caab186a373e0e534c86e45",
+      "bytes": 13686
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience_classifier.py",
+      "sha256": "1aabf1b3c9640872ee8619d3f17ac70543854919c6aa11164a96a57459176e74",
+      "bytes": 9413
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience_forgetting.py",
+      "sha256": "ef0e845fd0deca02c356bda71b05cab1db2ccb2a73ad6ac2e6d606f08df54502",
+      "bytes": 4944
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience_projection.py",
+      "sha256": "f223394c3c3d4dff9c4beda810a1eeb320323fed8c8ec7d005174ede3dfe8d00",
+      "bytes": 10394
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience_query.py",
+      "sha256": "9af2104da379b652f98f57a22e4f3b037b145363e5c8f40c62331fca6faea0b3",
+      "bytes": 27602
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience_revision.mjs",
+      "sha256": "b34e5acdbf0b31fc9dbe9372ba4fe67f3656b42a3cc29b56c816ac4113ca064b",
+      "bytes": 7592
+    },
+    {
+      "path": "tools/companion-runtime/companion_experience_semantic.mjs",
+      "sha256": "d3fa207929b0a6095980cc291310198a06c2a1910040d6c676436191ca56fc77",
+      "bytes": 9837
+    },
+    {
+      "path": "tools/companion-runtime/companion_exploration.py",
+      "sha256": "d377c922d854284508a55551bc77e1762d6cc39e76ec1ae57bbdbf2724410083",
+      "bytes": 58529
+    },
+    {
+      "path": "tools/companion-runtime/companion_forgotten_sources.mjs",
+      "sha256": "0ba77136305a4b4a204379f1f3d828d3ba3740f629258737743aa9ca6592dcb1",
+      "bytes": 3614
+    },
+    {
+      "path": "tools/companion-runtime/companion_group_model.py",
+      "sha256": "e3e62367cdd3d0d195503c12a553ae1608edfe2d8d45e0099635b1450be5db1e",
+      "bytes": 29391
+    },
+    {
+      "path": "tools/companion-runtime/companion_group_policy.mjs",
+      "sha256": "e64dfcd4dc8fbbb31d5f53a588507d66e728d04cad8797736aee92fbe13c4b14",
+      "bytes": 1196
+    },
+    {
+      "path": "tools/companion-runtime/companion_group_service.mjs",
+      "sha256": "690247f4090b7a7b86c2c6def50cae449bb7c081b94b0edd0669351a6f04df67",
+      "bytes": 36620
+    },
+    {
+      "path": "tools/companion-runtime/companion_group_worker.mjs",
+      "sha256": "0d5b9ed4194c34c9a2376e005459167c61ef63e333177cfcc39f01f4b3ee3c22",
+      "bytes": 114121
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_bridge.py",
+      "sha256": "9ce3bb3cc9b5f26f546f5b00524165c5580d747ff650ed562746f841475a0cc8",
+      "bytes": 31761
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_episodes.mjs",
+      "sha256": "d320155e4ea8fd7b9593117cdcfe24a98eaa9433ad301953bb233485ffb87309",
+      "bytes": 12680
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_feedback.py",
+      "sha256": "8c50c6cf3e032100871935376984cb7338cc8a540febb7f7c0082e7a228de95a",
+      "bytes": 9176
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_reflection.py",
+      "sha256": "598ad08d728ddea76fbcbb1b19038559424afec291731918a63bba390e612201",
+      "bytes": 44988
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_review.py",
+      "sha256": "77b6c9fa671e13dc7c1e709fc98253b1e716b9214406ca7175fcbc0400168d9c",
+      "bytes": 28049
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_review_compare.py",
+      "sha256": "4a76f03090e947fb86c3f1144c9abcfff15206f962a4490e2175f2ec865b1f57",
+      "bytes": 5295
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_runtime.mjs",
+      "sha256": "de14d1c7c383a7912c55b8da831ae58fab1f21bbb117033c2fe6cef6a3160a85",
+      "bytes": 12822
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_store.py",
+      "sha256": "2b3e4d14ce86f7050a4f6132bfc038d21b89f26e6cf91cfa48c64f6d7cfe502a",
+      "bytes": 65348
+    },
+    {
+      "path": "tools/companion-runtime/companion_growth_trial.py",
+      "sha256": "9c83d27ccf8f3c90b858ad2e7d8b5249bd1b12b99d1535378f9805c69bbc599b",
+      "bytes": 10857
+    },
+    {
+      "path": "tools/companion-runtime/companion_image_generator.mjs",
+      "sha256": "ed719bb258783c45914db1ff873ed00de7fe686954969c79b27a7a3a9912b573",
+      "bytes": 46780
+    },
+    {
+      "path": "tools/companion-runtime/companion_inbound_message.mjs",
+      "sha256": "ed9e1ccabf96540d511c72c9bc3b70d533e8263e83aa2bc10ce24fff2e45956b",
+      "bytes": 13790
+    },
+    {
+      "path": "tools/companion-runtime/companion_interest_state.py",
+      "sha256": "92f5e08d7e766fca3f8eb60b8db8c9599639fbe056c155a84a551896e35a112c",
+      "bytes": 8505
+    },
+    {
+      "path": "tools/companion-runtime/companion_internal_model.mjs",
+      "sha256": "50f48ae1d7459dbcfb32626a2002268d1505c2f3b853bd68ff520f707976d4dc",
+      "bytes": 1158
+    },
+    {
+      "path": "tools/companion-runtime/companion_internal_turns.mjs",
+      "sha256": "d9ae560bdec8cd9f6412684df821166f27073d7aeb1745f1556bf76390d4a9fe",
+      "bytes": 9008
+    },
+    {
+      "path": "tools/companion-runtime/companion_journal.py",
+      "sha256": "7918a4df8330a99ad5ddb146c79070786ceb8329ce92fa52eea5f064b97ac4ab",
+      "bytes": 18879
+    },
+    {
+      "path": "tools/companion-runtime/companion_learning.mjs",
+      "sha256": "bf378602d23c43c6c254d523ec4d483d30e9935761b6b33b98811dd7c7a1469b",
+      "bytes": 4122
+    },
+    {
+      "path": "tools/companion-runtime/companion_learning.py",
+      "sha256": "8a6964fcd44730207706d7fdebfe5ffc9326e4e337567236f0e6083bb025a3ff",
+      "bytes": 72939
+    },
+    {
+      "path": "tools/companion-runtime/companion_learning_agenda.py",
+      "sha256": "ef61c5157161a1592418ebf45b5dbab93134580fd572c0d45827ad8ab875f97b",
+      "bytes": 161527
+    },
+    {
+      "path": "tools/companion-runtime/companion_learning_merge.py",
+      "sha256": "42bcf3e3974500f474dcc3ba1e251e6a6160525e17c83c074f973c55ce60c91c",
+      "bytes": 10531
+    },
+    {
+      "path": "tools/companion-runtime/companion_learning_usage.py",
+      "sha256": "3928d071a2fcb447d62876a7522e38cb79d2675139ed9af7ed4b8ea1708aa0f9",
+      "bytes": 14699
+    },
+    {
+      "path": "tools/companion-runtime/companion_listener_service.mjs",
+      "sha256": "77b80fc096a41dfa601e2f5da49efd5e0d0aead225f445931f5637a331af72c2",
+      "bytes": 34831
+    },
+    {
+      "path": "tools/companion-runtime/companion_manage.mjs",
+      "sha256": "a80f5efb859978e24e085d4ca8ce77db5a367c1f4f8607300538bfe19222a7b3",
+      "bytes": 49874
+    },
+    {
+      "path": "tools/companion-runtime/companion_media_content.mjs",
+      "sha256": "c88a7f12cfddd4b765c8f3a5d0e3e6e2656496d1ea7448946c5a32b0b44d1c97",
+      "bytes": 24464
+    },
+    {
+      "path": "tools/companion-runtime/companion_media_extract.py",
+      "sha256": "e17b5e943bce23406572adb65a6054162c82e772a4d31db319ba19c5a1b61fd9",
+      "bytes": 19447
+    },
+    {
+      "path": "tools/companion-runtime/companion_media_input.py",
+      "sha256": "3f226d582abaa400c2e2aa0d8a5949ad97bae1f0f4559b06c631730ae601e626",
+      "bytes": 28953
+    },
+    {
+      "path": "tools/companion-runtime/companion_media_interest.py",
+      "sha256": "896348f2b0ab0c065ed81ec9dea07d959305bbcd3745795bda84cf1692db80db",
+      "bytes": 29114
+    },
+    {
+      "path": "tools/companion-runtime/companion_memory_adapter.py",
+      "sha256": "0b411408e41c83ce7a5f19c0dffa5b96c4b5200628eb523338933715c5b48c0b",
+      "bytes": 11925
+    },
+    {
+      "path": "tools/companion-runtime/companion_memory_catalog.py",
+      "sha256": "60cf9d1c65b612d5716ce78d1e613808e7d38c9efc406fe4279ce7120b55884b",
+      "bytes": 18240
+    },
+    {
+      "path": "tools/companion-runtime/companion_model.py",
+      "sha256": "8d6d656a49e04779960ea5e9092cfbb918dbcbf1f4c4e46650a58bd4d8187ddb",
+      "bytes": 76344
+    },
+    {
+      "path": "tools/companion-runtime/companion_model_probe.py",
+      "sha256": "0c008cd2df5662e2adbc49f5ac7a5b656fc0bf27dbca62cdbc7dc46be372c9a8",
+      "bytes": 19074
+    },
+    {
+      "path": "tools/companion-runtime/companion_mood_state.py",
+      "sha256": "c585e35ecebdd8f00d499abacd30546f2356b7d8f20fda8270455673532c38ea",
+      "bytes": 8789
+    },
+    {
+      "path": "tools/companion-runtime/companion_native_metadata.py",
+      "sha256": "d106da4e259367fc4cd58f07bc11cf20917b91db08597e2379390fe5f652f67a",
+      "bytes": 10836
+    },
+    {
+      "path": "tools/companion-runtime/companion_observer_boundary.mjs",
+      "sha256": "9b1e0c1cdc16b9ece003279475901d313eadcf0202c6d4332b01e0cd4aa2da91",
+      "bytes": 1835
+    },
+    {
+      "path": "tools/companion-runtime/companion_observer_relay.mjs",
+      "sha256": "e0850f4a8f30e866c30e3211d952f3222e576643d764cab7516c0fe7bc0af78e",
+      "bytes": 2138
+    },
+    {
+      "path": "tools/companion-runtime/companion_opportunity_projection.py",
+      "sha256": "5b5be9b5061189a2fd66cf88cbafcb4c0218c007a2b8e0752aeb7ad4873bc02c",
+      "bytes": 5554
+    },
+    {
+      "path": "tools/companion-runtime/companion_own_image_input.py",
+      "sha256": "a32636de9e2a647bf784ad82c8af25838b9071d4211e7f152e80b3001d07d36b",
+      "bytes": 7340
+    },
+    {
+      "path": "tools/companion-runtime/companion_own_questions.py",
+      "sha256": "885ba80cf8ed131a01c27759cbbfc2b188560ef1c157ddbefc071553bd786df9",
+      "bytes": 53163
+    },
+    {
+      "path": "tools/companion-runtime/companion_participation.mjs",
+      "sha256": "427abb65e1d6114016ec71cd7906f6201912e691f156124fb19da7e060d5ac32",
+      "bytes": 15073
+    },
+    {
+      "path": "tools/companion-runtime/companion_persona_core.py",
+      "sha256": "4f1d451829e6e7ba7db9325b471bdc5249868dcd239c1cd63ba46e9b6fad2a33",
+      "bytes": 26777
+    },
+    {
+      "path": "tools/companion-runtime/companion_personal_runtime.mjs",
+      "sha256": "1394796f14d30ac07a182c41b7bc231ddbc324b983e691217626323f36d2b557",
+      "bytes": 17436
+    },
+    {
+      "path": "tools/companion-runtime/companion_personal_runtime_outbox.mjs",
+      "sha256": "5238953033d952b4a9f893a3976f6384ef9166f4d939cc863d898fa45c2b05df",
+      "bytes": 6919
+    },
+    {
+      "path": "tools/companion-runtime/companion_preference_review.py",
+      "sha256": "d080b09ad4b4fcc738072dba2992f1da81567049c10fd4977b00cb6dfe66b2cb",
+      "bytes": 14196
+    },
+    {
+      "path": "tools/companion-runtime/companion_private_capability_config.mjs",
+      "sha256": "315a25d47752cb639b98a8ee179103db84eb7725b3e33d3393960ca2d27130c0",
+      "bytes": 8696
+    },
+    {
+      "path": "tools/companion-runtime/companion_private_channel_config.mjs",
+      "sha256": "7b9423d5270741f095b29703ed18b159240667b14543d7f8a6792014e45d7fe2",
+      "bytes": 10664
+    },
+    {
+      "path": "tools/companion-runtime/companion_private_job_store.mjs",
+      "sha256": "ee8633c28ec7d4eab3eb3501b7ab5326f3b9e476d3e18a5b6f0b70a460cf5d27",
+      "bytes": 8968
+    },
+    {
+      "path": "tools/companion-runtime/companion_private_memory.py",
+      "sha256": "9a4a66f53568cf519afb17f5707fe30d0cf7af2075b0495b7b3211aea04083f5",
+      "bytes": 12085
+    },
+    {
+      "path": "tools/companion-runtime/companion_private_worker.mjs",
+      "sha256": "ee83dad42b4310da54c8fc16b84843fc13ca18df157798001a07a29f8bb8029f",
+      "bytes": 165914
+    },
+    {
+      "path": "tools/companion-runtime/companion_public_web.py",
+      "sha256": "e31f6210d0f0bc7bf7c4beebdc226f0176c98f76a12bd66fa5ffae7fb78fff39",
+      "bytes": 11942
+    },
+    {
+      "path": "tools/companion-runtime/companion_qq.mjs",
+      "sha256": "e1828378a0712d31b6d719b94e4e0dae7d24100bf29c6fa83a105ee113c6af0c",
+      "bytes": 27300
+    },
+    {
+      "path": "tools/companion-runtime/companion_qq_history.mjs",
+      "sha256": "3d8989f978462e1debe1fdf2251d4ac003c4f7a8346c8299ce2e4d2fc804234f",
+      "bytes": 20785
+    },
+    {
+      "path": "tools/companion-runtime/companion_qq_isolation.mjs",
+      "sha256": "298dcb4021925e6075f27a4d24ffee5cd87fcb0dd4e60ba20942b30021cfd159",
+      "bytes": 455
+    },
+    {
+      "path": "tools/companion-runtime/companion_question_clues.py",
+      "sha256": "e4ec64d7d12d89477ac70be5409c513c1584bc1d41e9af3826bacdee3c862065",
+      "bytes": 13843
+    },
+    {
+      "path": "tools/companion-runtime/companion_question_revisit.py",
+      "sha256": "047a489782b5b72abff94e795fc519215ec117218da02c121442c83a53c5ddf8",
+      "bytes": 11563
+    },
+    {
+      "path": "tools/companion-runtime/companion_question_sources.py",
+      "sha256": "304912df7286e80a0b4689219aeb94b43778bb9d835f35a6b34a911de2bb4824",
+      "bytes": 18687
+    },
+    {
+      "path": "tools/companion-runtime/companion_qzone_delivery.mjs",
+      "sha256": "320aca238ed8398bf7bdc2630858b27c30b14bf2b28060e87f9462d0b6f261ad",
+      "bytes": 4604
+    },
+    {
+      "path": "tools/companion-runtime/companion_recall.py",
+      "sha256": "782156a64524d1afb8a2949337489c1628c422482ad16316ba839afb084f5c93",
+      "bytes": 25356
+    },
+    {
+      "path": "tools/companion-runtime/companion_recent_content.py",
+      "sha256": "afa47fbb9d3b92358a7cb69bb4b642b4e854fe0420d5147cd8d918f795f7f98d",
+      "bytes": 17659
+    },
+    {
+      "path": "tools/companion-runtime/companion_relationship_projection.py",
+      "sha256": "1766c42794ff3398f9dbe026bbf67ce2952683d929a9ada56cc951abf24fd455",
+      "bytes": 10343
+    },
+    {
+      "path": "tools/companion-runtime/companion_repair_client.py",
+      "sha256": "efee256de95d7185f54144c35a68ae8e7eb10795c6fc25cfe940a76cdc353bce",
+      "bytes": 2590
+    },
+    {
+      "path": "tools/companion-runtime/companion_repair_runner.mjs",
+      "sha256": "c8dc35c1476bb325d828e5de07968c6aa76ce04fff21058dbe75d5e779150437",
+      "bytes": 4364
+    },
+    {
+      "path": "tools/companion-runtime/companion_runtime.py",
+      "sha256": "39073491458b4f2cd88fe2bff7b6796005dd0042c5b0fdcdd2a2fa30bc31ecdd",
+      "bytes": 28060
+    },
+    {
+      "path": "tools/companion-runtime/companion_singing.mjs",
+      "sha256": "e5786a1bffbfb300a2ae898a6f56c9ff3cb7778abe9789cb0d81e3eb10a805d4",
+      "bytes": 6192
+    },
+    {
+      "path": "tools/companion-runtime/companion_speech_recognize.ps1",
+      "sha256": "c4af506445a62c5eb9221f7a541365ee73e3db3325a215da8ec2241ae92194bc",
+      "bytes": 2799
+    },
+    {
+      "path": "tools/companion-runtime/companion_sticker.mjs",
+      "sha256": "cdf04f617d0305cd58ac2f97c014a573536b2ce60f2192c0e5bfd28425c979c7",
+      "bytes": 12143
+    },
+    {
+      "path": "tools/companion-runtime/companion_sticker_collection.mjs",
+      "sha256": "525e8b297ab277b26e3a6642bb985fb01bfd833d4bb900293c0d12d326462c15",
+      "bytes": 2049
+    },
+    {
+      "path": "tools/companion-runtime/companion_style_feedback.py",
+      "sha256": "2db60e1ba5d00b0940c4686c5fc43c61d8c3be44dc1abb0e61ff21fe537b6620",
+      "bytes": 14807
+    },
+    {
+      "path": "tools/companion-runtime/companion_task_files.mjs",
+      "sha256": "1c3054e218e6699f4c6155253a1c2d413bacf38b2e103d06995c739273e0424f",
+      "bytes": 6317
+    },
+    {
+      "path": "tools/companion-runtime/companion_task_preview.mjs",
+      "sha256": "db0c90f4e12d62359074686e0187a0154d4c2949bfd5018f8859c19b6ffb0a1e",
+      "bytes": 9738
+    },
+    {
+      "path": "tools/companion-runtime/companion_task_preview_image.py",
+      "sha256": "af5fcae5538c54da3d9dca635bacc90ee5b2fa3266ff2e74742c8dee86c7bd96",
+      "bytes": 1579
+    },
+    {
+      "path": "tools/companion-runtime/companion_visible_agent.py",
+      "sha256": "b73ed1ce4bc5f7e61ca17815909cd8b9ba4d5503eccd1c1da46d59e28ca070e9",
+      "bytes": 154863
+    },
+    {
+      "path": "tools/companion-runtime/companion_visible_delivery.mjs",
+      "sha256": "3272c2b1dad1430461050793d468b69f0a4d05b3c7d4d3796f0959fe3381e55a",
+      "bytes": 6415
+    },
+    {
+      "path": "tools/companion-runtime/companion_wake_learning.mjs",
+      "sha256": "235e692e889a5613a4d72ffac1c427479a1b2896b65dd7e5c04be43d45bf4ace",
+      "bytes": 4279
+    },
+    {
+      "path": "tools/companion-runtime/companion_wake_learning.py",
+      "sha256": "aee0d491cd2f8b4ea9a7c674cc9fc1a6432b6ac9f0fe0817e227006ed86243cd",
+      "bytes": 23975
+    },
+    {
+      "path": "tools/companion-runtime/companion_wake_receipt.py",
+      "sha256": "72ab964946a25651aa909a5e620a4d75e4b1f9124bbbe24c51afd0b321ff15c7",
+      "bytes": 2221
+    },
+    {
+      "path": "tools/companion-runtime/companion_web_context.py",
+      "sha256": "5eea6b73e1ceafa28f2084dc27e97845ddac312d98ed606acb51e380dd96e4dd",
+      "bytes": 3760
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/Invoke-ExplorerProcess.ps1",
+      "sha256": "dc86cde32c50747c023dfeaf9d149a43fda5421d87f65484c9322efa947e288b",
+      "bytes": 5321
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/Start-IndependentHost.ps1",
+      "sha256": "9ccd086e3f2094d07a3e3074a31e8c649ab4b0cbb7e95f2528cc60a5a52cd663",
+      "bytes": 9910
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/archive_source_thread.mjs",
+      "sha256": "fcdefd1209395e5ad5b85432851a6cf70323fef600f9dab8e475b7c1b23b3e70",
+      "bytes": 3732
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/complete_desktop_cutover.ps1",
+      "sha256": "3523a05fcfab9f4e7ebf0adf2f8f246b23a02078390f459765967fae31e09960",
+      "bytes": 1594
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/connect_prepared_after_exit.ps1",
+      "sha256": "1853f60656b095529c4eaf6b7710b281fed07e42e7f23b62556569e2320c7bf3",
+      "bytes": 1834
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/desktop_adapter.mjs",
+      "sha256": "4966eb6f7b132537194ef7eee066ee95e724905baa1aae2e9ba669f05e343fca",
+      "bytes": 4268
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/desktop_connection.ps1",
+      "sha256": "c22dcaef67ff77bf4233291a15ce21a690ed8e8e8ba828a00e3fe097ab844400",
+      "bytes": 6746
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/desktop_gateway.mjs",
+      "sha256": "f8167ac15fff977dec1db50dd12c74c586bedb0d0611c823b8cc65ac53cd5266",
+      "bytes": 4242
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/desktop_launch.ps1",
+      "sha256": "1c6a70d24eda178da1d5ec71b41913706c1c62399cab7741e72cd452681d243c",
+      "bytes": 2280
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/desktop_process.ps1",
+      "sha256": "67a0758d6ac098ec4ce6ccfc7dd8d32872c718345b5d1c7cfddc219f833c20f6",
+      "bytes": 728
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/desktop_tools_config.mjs",
+      "sha256": "5896d60be7f17963a7ccf4f846cc46ae8ddaa69dddc49982d1417da13d28f901",
+      "bytes": 1607
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/ledger_bindings.mjs",
+      "sha256": "061a6c04f4716f635da4fc2d97792ea771bfc6a9be7efd23064af74bb3494cdd",
+      "bytes": 5420
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/observer_server.mjs",
+      "sha256": "9aa359ad88555b09a6b11c85b032bd9bb619d70eff21e2548a1dbc14ceadf7ef",
+      "bytes": 4000
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/owner_stdio_bridge.mjs",
+      "sha256": "9e07e76978d8583c8bb94f180a8a3307418c3048728272486ddd34883c93460b",
+      "bytes": 3370
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/package-lock.json",
+      "sha256": "9c6386b6ccdacf56eb58b4b5f961e153ccc57e14d558194fa3639f8eb9dff52c",
+      "bytes": 765
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/package.json",
+      "sha256": "2dbd6d11ce9863b6e19da55fe47e1085a4c0d5e4e7d1be47764816ca447b3479",
+      "bytes": 47
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/refresh_host_cli.py",
+      "sha256": "f91d32e24f9a4100db8399db2f18d109214af22e7597641fca1a985bd939ca05",
+      "bytes": 7903
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/reload_current_after_exit.ps1",
+      "sha256": "103649b50215ab2dc4931774bb34fd9ceceeb416af1603d3ecc73306bbaa6ade",
+      "bytes": 3077
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/restart_after_exit.ps1",
+      "sha256": "77939f3fa7aa8719b5f16015f2c911b622fec1fba2d9cc6a5e306136b10f63af",
+      "bytes": 3050
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/service_cli.mjs",
+      "sha256": "d631e780c4606707a4307220daae4e702e83a6594828ec496e2dd82217baca71",
+      "bytes": 3943
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/shared_service.mjs",
+      "sha256": "0441c10b2839e5e489195d5e31fc1176dd0db196503c7ad392bfc8301195f59d",
+      "bytes": 9671
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/source_thread_state.mjs",
+      "sha256": "d126a26ce7e575edafd2fc71548cdf3bf0374d62b7719b4d2a43a496a2ab0cbd",
+      "bytes": 3518
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/start_desktop_adapter.ps1",
+      "sha256": "ad010098cd7cc32849fc6b0beda6c313ef3a828132e3570eee21eddfdd278d80",
+      "bytes": 526
+    },
+    {
+      "path": "tools/companion-runtime/desktop-transport/windows_breakaway_launcher.py",
+      "sha256": "8e6c697b9df2a4b5dc54f872ffbae2d9fc95e385672684d2625e20820114d3e9",
+      "bytes": 9498
+    },
+    {
+      "path": "tools/companion-runtime/probe_question_clue_review.py",
+      "sha256": "30e3ae2c8e3b93ebcac7ff677eb40db5f7ef823e99aa83d4fe39956d67e7b873",
+      "bytes": 6146
+    },
+    {
+      "path": "tools/companion-runtime/probe_question_revisit.py",
+      "sha256": "4b7e263816d02418e76f92ebc93a3a46b9604a554cc101d59cb851d67bdbd63c",
+      "bytes": 190
+    },
+    {
+      "path": "tools/companion-runtime/start_companion_group.ps1",
+      "sha256": "47edafb08ea975865b26c7e94bfae31bcfacf3ac5acfa81679410021082ce80e",
+      "bytes": 2662
+    },
+    {
+      "path": "tools/companion-runtime/start_companion_listener.ps1",
+      "sha256": "dc52623ad1b560ba14e72698144face96699fe0fcfe234db3e182d29b9ea22bc",
+      "bytes": 2335
+    },
+    {
+      "path": "tools/companion-runtime/test_companion_errors.py",
+      "sha256": "fc26f60447e79cafcfc4659b7213c049dd322238cbbe7a609ee7665fa8fead1f",
+      "bytes": 1044
+    },
+    {
+      "path": "tools/qq-stack-launcher/Check-Dsh.mjs",
+      "sha256": "90f0209a7d6f47903ec52410fd0d4b4483c9c6021570707a4a305fb703644185",
+      "bytes": 342
+    },
+    {
+      "path": "tools/qq-stack-launcher/Configure-PrivateChannel.ps1",
+      "sha256": "8cb6b6d94e69ecc62bfbf68acda4a2f5ec0295c66d129160a9cbbc687be51429",
+      "bytes": 4883
+    },
+    {
+      "path": "tools/qq-stack-launcher/Launcher.cs",
+      "sha256": "586a7d0e0c86832a1674053cc464c662138b5906be7d9dabb8282cf9e9e5f2a9",
+      "bytes": 857
+    },
+    {
+      "path": "tools/qq-stack-launcher/Manage-NaiPersona.ps1",
+      "sha256": "1fa88b34cb0c1b33fff8c77c066c8c35e92260ce37b65bf186fb45d27e535923",
+      "bytes": 1405
+    },
+    {
+      "path": "tools/qq-stack-launcher/Manage-NaiWeb.ps1",
+      "sha256": "5ee33228388c635f59cc4e524f245a164e4194d5a4623b5a37f0102c20aa8fbf",
+      "bytes": 5681
+    },
+    {
+      "path": "tools/qq-stack-launcher/Start-QQStack.ps1",
+      "sha256": "90f4ae40e8e2dc6b952d77cce779a071705a577591afb1ff8f83cf7fcc68a43f",
+      "bytes": 15566
+    },
+    {
+      "path": "tools/qq-stack-launcher/Test-ExecutionHostReadiness.ps1",
+      "sha256": "ee6f3e855b65ce8a9a778bcb1fa47cc2d1d6448c278b1e10bd2b9d350274e860",
+      "bytes": 2883
+    },
+    {
+      "path": "tools/qq-stack-launcher/start_luma.mjs",
+      "sha256": "20bf97e1be9a62031447d240955b486657b229b483eb2953e28e87b839fcaaca",
+      "bytes": 691
+    },
+    {
+      "path": "tools/qq-stack-launcher/启动奈人格.cmd",
+      "sha256": "e49424b1ab1d64b586b00099957dbee780094a4cabcbb655f7536a1ff16935b9",
+      "bytes": 86
+    },
+    {
+      "path": "tools/qq-stack-launcher/连接Codex桌面.cmd",
+      "sha256": "ff0e5c8e0ef287a54966c117b931d85499bebec1f85d901ce91767c0c3b1c01c",
+      "bytes": 894
+    },
+    {
+      "path": "tools/qq-stack-launcher/配置私聊.cmd",
+      "sha256": "c65865a10c85f1b32262dbe9b0c8f7ca3ca09f11cc7319f19fd7c262f3cd829d",
+      "bytes": 202
+    }
+  ],
+  "excluded_private_fixture_files": [
+    "plugins/gptniang-core/test_admin_bilibili_import.py",
+    "plugins/gptniang-core/test_admin_logs.py",
+    "plugins/gptniang-core/test_admin_services.py",
+    "plugins/gptniang-core/test_bridge.py",
+    "plugins/gptniang-core/test_desktop_hook.py",
+    "plugins/gptniang-core/test_growth_review_http.py",
+    "plugins/gptniang-core/test_learning_home.py",
+    "plugins/gptniang-core/test_learning_home_agenda_ui.mjs",
+    "plugins/gptniang-core/test_learning_home_questions_ui.mjs",
+    "plugins/gptniang-core/test_learning_home_ui.mjs",
+    "plugins/gptniang-core/test_personal_learning_api.py",
+    "plugins/gptniang-core/test_personal_runtime_ui.mjs",
+    "plugins/gptniang-core/test_persona_adjustments.py",
+    "plugins/gptniang-core/test_persona_brain_status.py",
+    "plugins/gptniang-core/test_persona_daily_experiences.py",
+    "plugins/gptniang-core/test_persona_experiences.py",
+    "plugins/gptniang-core/test_persona_feedback.py",
+    "plugins/gptniang-core/test_persona_own_questions.py",
+    "plugins/gptniang-core/test_persona_personal_learning.py",
+    "plugins/gptniang-core/test_persona_repairs.py",
+    "plugins/gptniang-core/test_persona_repair_service.py",
+    "plugins/gptniang-core/test_persona_review.py",
+    "plugins/gptniang-core/test_persona_status.py",
+    "plugins/gptniang-core/test_persona_task_files.py",
+    "plugins/gptniang-core/test_persona_trial.py",
+    "plugins/gptniang-core/test_persona_wake_history.py",
+    "plugins/gptniang-core/test_persona_wake_status.py",
+    "plugins/gptniang-core/test_repair_flow_http.py",
+    "plugins/gptniang-core/test_role_card_editor.mjs",
+    "plugins/gptniang-core/test_server.py",
+    "plugins/gptniang-core/test_task_results_http.py",
+    "plugins/gptniang-core/test_visible_panel.py",
+    "plugins/gptniang-core/test_web_repair_idle.py",
+    "plugins/gptniang-core/test_web_service.py",
+    "plugins/gptniang-core/companion_home/test_data.mjs",
+    "plugins/gptniang-core/companion_home/test_wake_display.mjs",
+    "tools/companion-runtime/test_companion_acquired_self.py",
+    "tools/companion-runtime/test_companion_actor_action_bridge.mjs",
+    "tools/companion-runtime/test_companion_actor_tools.py",
+    "tools/companion-runtime/test_companion_appearance_assets.py",
+    "tools/companion-runtime/test_companion_appearance_vision.py",
+    "tools/companion-runtime/test_companion_attachment_registry.mjs",
+    "tools/companion-runtime/test_companion_autonomous_delivery.mjs",
+    "tools/companion-runtime/test_companion_bilibili_auth.py",
+    "tools/companion-runtime/test_companion_bilibili_content.py",
+    "tools/companion-runtime/test_companion_bilibili_read.py",
+    "tools/companion-runtime/test_companion_brain.mjs",
+    "tools/companion-runtime/test_companion_brain.py",
+    "tools/companion-runtime/test_companion_brain_scene.mjs",
+    "tools/companion-runtime/test_companion_brain_state.mjs",
+    "tools/companion-runtime/test_companion_brain_state.py",
+    "tools/companion-runtime/test_companion_capability_host.mjs",
+    "tools/companion-runtime/test_companion_capability_registry.mjs",
+    "tools/companion-runtime/test_companion_character_config.mjs",
+    "tools/companion-runtime/test_companion_character_transport.py",
+    "tools/companion-runtime/test_companion_character_turn.mjs",
+    "tools/companion-runtime/test_companion_chat_learning.mjs",
+    "tools/companion-runtime/test_companion_codex_entry.py",
+    "tools/companion-runtime/test_companion_codex_executor.mjs",
+    "tools/companion-runtime/test_companion_codex_intake.mjs",
+    "tools/companion-runtime/test_companion_codex_protocol.py",
+    "tools/companion-runtime/test_companion_codex_recovery.mjs",
+    "tools/companion-runtime/test_companion_codex_return.mjs",
+    "tools/companion-runtime/test_companion_codex_worker.mjs",
+    "tools/companion-runtime/test_companion_connect_deadline.mjs",
+    "tools/companion-runtime/test_companion_context_recovery.py",
+    "tools/companion-runtime/test_companion_continuity.py",
+    "tools/companion-runtime/test_companion_daily_learning.mjs",
+    "tools/companion-runtime/test_companion_daily_learning.py",
+    "tools/companion-runtime/test_companion_daily_learning_worker_integration.mjs",
+    "tools/companion-runtime/test_companion_daily_mood.mjs",
+    "tools/companion-runtime/test_companion_daily_rule_model.py",
+    "tools/companion-runtime/test_companion_deferred_delivery.mjs",
+    "tools/companion-runtime/test_companion_deferred_tasks.mjs",
+    "tools/companion-runtime/test_companion_dialogue_prompt.py",
+    "tools/companion-runtime/test_companion_dialogue_scene.mjs",
+    "tools/companion-runtime/test_companion_dialogue_state.py",
+    "tools/companion-runtime/test_companion_drawing_edit_request.mjs",
+    "tools/companion-runtime/test_companion_drawing_references.mjs",
+    "tools/companion-runtime/test_companion_drawing_turn_context.mjs",
+    "tools/companion-runtime/test_companion_episode_context.mjs",
+    "tools/companion-runtime/test_companion_episode_facade.py",
+    "tools/companion-runtime/test_companion_episode_finalizer.mjs",
+    "tools/companion-runtime/test_companion_episode_lifecycle.py",
+    "tools/companion-runtime/test_companion_episode_maintenance.py",
+    "tools/companion-runtime/test_companion_episode_media.py",
+    "tools/companion-runtime/test_companion_episode_provenance.mjs",
+    "tools/companion-runtime/test_companion_error_boundary.mjs",
+    "tools/companion-runtime/test_companion_error_identity.py",
+    "tools/companion-runtime/test_companion_event_fifo.mjs",
+    "tools/companion-runtime/test_companion_event_turn.mjs",
+    "tools/companion-runtime/test_companion_experience.mjs",
+    "tools/companion-runtime/test_companion_experience_persistence.py",
+    "tools/companion-runtime/test_companion_experience_projection.py",
+    "tools/companion-runtime/test_companion_experience_query.py",
+    "tools/companion-runtime/test_companion_experience_revision.mjs",
+    "tools/companion-runtime/test_companion_experience_semantic.mjs",
+    "tools/companion-runtime/test_companion_exploration.py",
+    "tools/companion-runtime/test_companion_forgotten_sources.mjs",
+    "tools/companion-runtime/test_companion_group_model.py",
+    "tools/companion-runtime/test_companion_group_service.mjs",
+    "tools/companion-runtime/test_companion_group_worker.mjs",
+    "tools/companion-runtime/test_companion_growth_episodes.mjs",
+    "tools/companion-runtime/test_companion_growth_feedback.py",
+    "tools/companion-runtime/test_companion_growth_question_reflection.py",
+    "tools/companion-runtime/test_companion_growth_reflection.py",
+    "tools/companion-runtime/test_companion_growth_review.py",
+    "tools/companion-runtime/test_companion_growth_runtime.mjs",
+    "tools/companion-runtime/test_companion_growth_store.py",
+    "tools/companion-runtime/test_companion_growth_trial.py",
+    "tools/companion-runtime/test_companion_image_generator.mjs",
+    "tools/companion-runtime/test_companion_inbound_chain.mjs",
+    "tools/companion-runtime/test_companion_inbound_chain.py",
+    "tools/companion-runtime/test_companion_inbound_message.mjs",
+    "tools/companion-runtime/test_companion_interest_state.py",
+    "tools/companion-runtime/test_companion_internal_turns.mjs",
+    "tools/companion-runtime/test_companion_journal.py",
+    "tools/companion-runtime/test_companion_learning.py",
+    "tools/companion-runtime/test_companion_learning_agenda.py",
+    "tools/companion-runtime/test_companion_learning_integration.mjs",
+    "tools/companion-runtime/test_companion_learning_merge.py",
+    "tools/companion-runtime/test_companion_learning_native.py",
+    "tools/companion-runtime/test_companion_learning_tools.mjs",
+    "tools/companion-runtime/test_companion_learning_tools.py",
+    "tools/companion-runtime/test_companion_learning_usage.py",
+    "tools/companion-runtime/test_companion_listener_service.mjs",
+    "tools/companion-runtime/test_companion_manage.mjs",
+    "tools/companion-runtime/test_companion_media_content.mjs",
+    "tools/companion-runtime/test_companion_media_extract.py",
+    "tools/companion-runtime/test_companion_media_input.py",
+    "tools/companion-runtime/test_companion_media_interest.py",
+    "tools/companion-runtime/test_companion_memory_adapter.py",
+    "tools/companion-runtime/test_companion_memory_view.mjs",
+    "tools/companion-runtime/test_companion_model.py",
+    "tools/companion-runtime/test_companion_model_probe.py",
+    "tools/companion-runtime/test_companion_mood_state.py",
+    "tools/companion-runtime/test_companion_observer_boundary.mjs",
+    "tools/companion-runtime/test_companion_observer_relay.mjs",
+    "tools/companion-runtime/test_companion_opportunity_projection.py",
+    "tools/companion-runtime/test_companion_own_image_input.py",
+    "tools/companion-runtime/test_companion_own_questions.py",
+    "tools/companion-runtime/test_companion_participation.mjs",
+    "tools/companion-runtime/test_companion_personal_learning_binding.py",
+    "tools/companion-runtime/test_companion_personal_runtime.mjs",
+    "tools/companion-runtime/test_companion_personal_runtime_core.mjs",
+    "tools/companion-runtime/test_companion_personal_runtime_outbox.mjs",
+    "tools/companion-runtime/test_companion_persona_core.py",
+    "tools/companion-runtime/test_companion_preference_review.py",
+    "tools/companion-runtime/test_companion_private_capability_config.mjs",
+    "tools/companion-runtime/test_companion_private_channel_config.mjs",
+    "tools/companion-runtime/test_companion_private_diagnostics.mjs",
+    "tools/companion-runtime/test_companion_private_image.mjs",
+    "tools/companion-runtime/test_companion_private_job_store.mjs",
+    "tools/companion-runtime/test_companion_private_memory.py",
+    "tools/companion-runtime/test_companion_private_memory_integration.mjs",
+    "tools/companion-runtime/test_companion_private_source.py",
+    "tools/companion-runtime/test_companion_private_worker.mjs",
+    "tools/companion-runtime/test_companion_public_web.py",
+    "tools/companion-runtime/test_companion_qq.mjs",
+    "tools/companion-runtime/test_companion_qq_history.mjs",
+    "tools/companion-runtime/test_companion_question_clues.py",
+    "tools/companion-runtime/test_companion_question_revisit.py",
+    "tools/companion-runtime/test_companion_question_sources.py",
+    "tools/companion-runtime/test_companion_qzone_delivery.mjs",
+    "tools/companion-runtime/test_companion_recall.py",
+    "tools/companion-runtime/test_companion_recent_content.py",
+    "tools/companion-runtime/test_companion_relationship_projection.py",
+    "tools/companion-runtime/test_companion_repair_runner.mjs",
+    "tools/companion-runtime/test_companion_runtime.py",
+    "tools/companion-runtime/test_companion_singing.mjs",
+    "tools/companion-runtime/test_companion_source_recovery.py",
+    "tools/companion-runtime/test_companion_sticker.mjs",
+    "tools/companion-runtime/test_companion_sticker_collection.mjs",
+    "tools/companion-runtime/test_companion_structured_lane.py",
+    "tools/companion-runtime/test_companion_style_feedback.py",
+    "tools/companion-runtime/test_companion_task_files.mjs",
+    "tools/companion-runtime/test_companion_task_preview.mjs",
+    "tools/companion-runtime/test_companion_visible_agent.py",
+    "tools/companion-runtime/test_companion_visible_delivery.mjs",
+    "tools/companion-runtime/test_companion_wake_history.mjs",
+    "tools/companion-runtime/test_companion_wake_learning_e2e.mjs",
+    "tools/companion-runtime/test_companion_wake_learning_runner.mjs",
+    "tools/companion-runtime/test_companion_wake_learning_worker.mjs",
+    "tools/companion-runtime/test_companion_wake_lifecycle.py",
+    "tools/companion-runtime/test_companion_wake_receipt.py",
+    "tools/companion-runtime/test_companion_web_context.py",
+    "tools/companion-runtime/test_group_background_launcher.ps1",
+    "tools/companion-runtime/test_listener_launcher.ps1",
+    "tools/companion-runtime/desktop-transport/test_desktop_launch.ps1",
+    "tools/companion-runtime/desktop-transport/test_desktop_tools_config.mjs",
+    "tools/companion-runtime/desktop-transport/test_episode_archive.mjs",
+    "tools/companion-runtime/desktop-transport/test_independent_host_recovery.ps1",
+    "tools/companion-runtime/desktop-transport/test_Invoke-ExplorerProcess.ps1",
+    "tools/companion-runtime/desktop-transport/test_ledger_bindings.mjs",
+    "tools/companion-runtime/desktop-transport/test_owner_stdio_bridge.mjs",
+    "tools/companion-runtime/desktop-transport/test_refresh_host_cli.py",
+    "tools/companion-runtime/desktop-transport/test_service_busy.mjs",
+    "tools/companion-runtime/desktop-transport/test_shared_service.mjs",
+    "tools/companion-runtime/desktop-transport/test_windows_breakaway_launcher.py"
+  ],
+  "local_data_included": false,
+  "original_persona_assets_included": false
+}

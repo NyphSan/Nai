@@ -1,0 +1,21 @@
+{
+  "name": "gptniang-core",
+  "version": "1.2.1",
+  "description": "复用现有QQ陪伴运行器的本地状态、上下文与显式控制工具。",
+  "author": {
+    "name": "CodexTeam"
+  },
+  "license": "UNLICENSED",
+  "requires_local_executor": true,
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "奈的成长路线",
+    "shortDescription": "访问既有陪伴状态与按scope隔离的上下文；仅显式控制既有运行器",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}

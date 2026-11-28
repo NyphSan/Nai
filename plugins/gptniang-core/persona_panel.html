@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>奈 · 人物状态</title>
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#fbfafc,#201d29);--surface:light-dark(#fff,#292432);--ink:light-dark(#29233b,#f0ebf9);--sub:light-dark(#6d657d,#c5bbd7);--line:light-dark(#e9e3ef,#43394e);--iris:light-dark(#563e88,#cbb4ff);--lavender:light-dark(#ede6fa,#3a2e54);--mint:light-dark(#20654b,#a1dec4);--amber:light-dark(#815017,#f3c687);--fault:light-dark(#a63d52,#ffa7b8);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink)}*{box-sizing:border-box}body{margin:0}.shell{max-width:1100px;margin:24px auto;background:var(--paper);border:1px solid var(--line);border-radius:22px;overflow:hidden;box-shadow:0 16px 50px #33224412}h1,h2,h3,p{margin:0}h1{font-size:30px;line-height:1.15;font-weight:650}h2{font-size:17px;font-weight:650}h3{font-size:15px;font-weight:650}small,.muted{font-size:12px;color:var(--sub)}a{color:var(--iris);text-decoration:none}a:hover{text-decoration:underline}.chrome{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 26px;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:10px;font-weight:650}.brandmark{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:var(--lavender);color:var(--iris);font:500 20px serif}.nav{display:flex;gap:8px;flex-wrap:wrap}.nav a,.button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:7px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px}.nav a[aria-current=page]{background:var(--lavender);border-color:transparent;color:var(--iris)}.content{padding:20px 26px 24px}.hero{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:22px;border-radius:17px;background:linear-gradient(115deg,var(--lavender),var(--surface));margin-bottom:16px}.identity{display:flex;align-items:center;gap:16px;min-width:0}.initial{display:grid;place-items:center;flex:none;width:60px;height:60px;border-radius:50%;background:var(--surface);color:var(--iris);font:500 26px serif}.eyebrow{font-size:12px;color:var(--iris);margin-bottom:5px}.hero p{margin-top:6px;color:var(--sub)}.brain{display:grid;gap:8px;min-width:190px}.status{font-weight:650}.state-good{color:var(--mint)}.state-warn{color:var(--amber)}.state-bad{color:var(--fault)}.columns{display:grid;grid-template-columns:1.05fr 1fr;gap:15px}.stack{display:grid;align-content:start;gap:15px}.panel{min-width:0;padding:16px 17px;background:var(--surface);border:1px solid var(--line);border-radius:15px}.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}.field-list{display:grid}.field{padding:11px 0}.field+.field{border-top:1px solid var(--line)}.field-top{display:flex;align-items:baseline;justify-content:space-between;gap:14px}.field-label{font-weight:600}.field-state{color:var(--iris);text-align:right;overflow-wrap:anywhere}.field-detail{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.field-meta{margin-top:4px}.modules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.module{min-width:0;padding:12px;border:1px solid var(--line);border-radius:11px;background:var(--paper)}.module-name{font-weight:650;overflow-wrap:anywhere}.module-state{margin-top:5px;color:var(--iris);overflow-wrap:anywhere}.module-detail{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.notice{padding:10px 12px;margin-bottom:14px;border:1px solid var(--line);border-radius:10px;color:var(--sub);background:var(--surface)}.notice.error{border-color:var(--fault);color:var(--fault)}.notice[hidden]{display:none}.guide{margin-top:16px}.guide p+p{margin-top:8px}.foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);color:var(--sub);padding:11px 26px;font-size:12px}@media(max-width:700px){.shell{margin:0;border-radius:0;border-left:0;border-right:0}.columns{grid-template-columns:1fr}}@media(max-width:520px){.chrome,.content,.foot{padding-left:14px;padding-right:14px}.hero{padding:15px;align-items:flex-start;flex-direction:column}.brain{min-width:0}.initial{width:48px;height:48px}.modules{grid-template-columns:1fr}.field-top{align-items:flex-start;flex-direction:column;gap:2px}.field-state{text-align:left}}
+.module-state.state-good{color:var(--mint)}.module-state.state-bad{color:var(--fault)}.module-state.state-warn{color:var(--amber)}
+.nav a[hidden]{display:none}
+.trace-list{display:grid;gap:9px}.trace-row{padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);min-width:0}.trace-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}.trace-kind{font-weight:650;overflow-wrap:anywhere}.trace-seq{color:var(--sub);font-variant-numeric:tabular-nums}.trace-meta{margin-top:5px;display:flex;gap:6px 14px;flex-wrap:wrap;overflow-wrap:anywhere}.trace-meta span{min-width:0;overflow-wrap:anywhere}.trace-actions{display:flex;align-items:center;gap:10px}.trace-status{min-height:1.5em}
+</style>
+</head>
+<body>
+<div class="shell">
+<header class="chrome"><div class="brand"><span class="brandmark" aria-hidden="true">奈</span><span>奈的人物主页</span></div><nav class="nav" aria-label="主导航"><a href="/" aria-current="page">人物</a><a href="/experiences" id="experiences-nav" hidden>经历</a><a href="/agent">执行面板</a><a id="settings-nav" href="#settings-guide">设置指引</a></nav><a href="/admin#task-results">绘画成品与修复任务</a></header>
+<main class="content">
+<div id="refresh-alert" class="notice" role="status" aria-live="polite" hidden></div>
+<section class="hero" aria-live="polite"><div class="identity"><span class="initial" aria-hidden="true">奈</span><div><div class="eyebrow">人物状态</div><h1>奈<span id="activity-title"></span></h1><p id="activity-detail" class="muted">状态尚未读取</p></div></div><div class="brain"><span id="connection" class="status">Codex 连接：读取中</span><small id="activity-state">工作状态：读取中</small><a class="button" href="/agent">打开执行面板</a></div></section>
+<div class="columns"><div class="stack"><section class="panel"><div class="section-head"><h2>奈自己的记录</h2></div><div id="persona-fields" class="field-list"></div><p id="interest-empty" class="muted" hidden>目前没有已核实的关注事项。</p></section><section class="panel"><div class="section-head"><h2>奈自己的运行</h2><small>与 QQ 收发状态分开</small></div><div id="personal-runtime" class="field-list"></div><div id="last-personal-wake" class="field-list"></div></section><section class="panel"><div class="section-head"><h2>下一次主动看看</h2></div><div id="next-wake"></div></section></div><section class="panel"><div class="section-head"><h2>这次发生了什么</h2></div><div id="recent-choice" class="field-list"></div><p id="qq-impact" class="muted"></p><div class="field"><div class="field-label">QQ 私聊接收</div><p id="qq-transport" class="muted field-meta">状态尚未读取</p></div><button id="inspect-qq" class="button" type="button" hidden>查看 QQ 接收情况</button></section></div>
+<section class="panel" style="margin-top:15px" aria-labelledby="event-trace-title"><div class="section-head"><h2 id="event-trace-title">事件处理轨迹</h2><div class="trace-actions"><small>只读 · 最近 50 条</small><button id="event-trace-refresh" class="button" type="button">刷新轨迹</button></div></div><p id="event-trace-status" class="muted trace-status" role="status" aria-live="polite">读取中…</p><div id="event-trace-list" class="trace-list"></div><p class="muted">仅显示事件标识、类型、顺序、任务关联及处理/发送状态；不显示消息或私人内容。</p></section>
+<section class="panel" style="margin-top:15px"><div class="section-head"><h2>她能用的工具</h2><small>展开工具查看状态和诊断</small></div><div id="tools" class="modules"></div></section>
+<section id="settings-guide" class="panel guide"><div class="section-head"><h2>怎么调整</h2></div>
+<details id="setting-appearance"><summary>奈的形象</summary>
+<p id="appearance-state" role="status"></p>
+<img id="appearance-preview" alt="奈的当前形象" width="160" style="height:auto;max-width:100%;border-radius:10px" hidden>
+<form id="appearance-upload"><label>上传形象图 <input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button type="submit">上传</button></form>
+<p class="muted">PNG、JPEG、WebP，最大 8 MiB。上传后可选择一张作为奈的主形象。</p>
+<div id="appearance-assets" class="field-list"></div>
+<form id="appearance-correction" hidden><label>主形象描述 <textarea name="description" rows="4" maxlength="1200" required></textarea></label><button type="submit">保存纠正</button> <button id="appearance-retry" type="button">让奈看图</button></form>
+<p id="appearance-action" role="status"></p></details>
+<details id="setting-growth"><summary>奈的记忆与成长</summary>
+<label>查看范围 <select id="growth-route"><option value="owner">主人私聊</option></select></label>
+<p id="growth-state" role="status"></p><div id="growth-items" class="field-list"></div></details>
+<details id="setting-codex"><summary>Codex 连接和正在做的事</summary><p>连接失败时，检查奈原有的 Codex 连接入口。要看具体回合和结果，打开 <a href="/agent">执行面板</a>。</p></details>
+<details id="setting-qq"><summary>QQ 接收、参与节奏和会话权限</summary><p>接收中断时，从原 QQ 管理入口核对对应会话。想改变参与频率，调整该会话的阅读窗口和参与设置。需要新增外发权限时，使用原会话授权入口。</p></details>
+<details id="activity-adjustment"><summary>调整主动节奏</summary>
+<p>安静时段从当天晚些时候持续到次日早些时候，例如 23:00 到次日 09:00。</p>
+<form id="activity-settings-form"><fieldset disabled><legend>主私聊</legend>
+<label>安静开始（时） <input required type="number" min="0" max="23" name="quiet_start_hour"></label>
+<label>安静结束（时） <input required type="number" min="0" max="23" name="quiet_end_hour"></label>
+<label>每日上限 <input required type="number" min="0" max="4" name="daily_limit"></label>
+<button type="submit">保存</button></fieldset></form>
+<p id="activity-save-status" role="status"></p><p id="heartbeat-settings">等待运行器读回。</p></details>
+<details id="setting-persona"><summary>基础人设</summary><p id="persona-source-status" role="status">展开后读取。</p><form id="role-card-form"><label for="role-card-text">共享角色卡</label><textarea id="role-card-text" name="text" rows="16" maxlength="16000" style="display:block;width:100%;font:inherit;white-space:pre;overflow:auto" disabled></textarea><button type="submit" disabled>保存角色卡</button></form>
+<div id="role-card-conflict-actions" hidden><button type="button" id="role-card-copy">复制草稿</button> <button type="button" id="role-card-reload">放弃草稿并加载最新版</button></div>
+<p id="role-card-proof" role="status"></p><div id="role-card-consumers" class="field-list"></div><p id="role-card-save-status" role="status"></p><p class="muted">保存版与各入口最近成功装配版分别显示；哈希回执只证明入口装配，不证明模型实际执行或采用。编辑按读取时的版本提交。</p></details>
+<details id="setting-bili"><summary>B 站授权</summary><p id="bili-setup-status" role="status">展开后读取。</p><p>账号授权沿用奈的原独立扫码入口。</p></details>
+<details id="setting-tools"><summary>绘画、表情与网页</summary>
+<form id="drawing-settings-form"><fieldset disabled><legend>主私聊绘画</legend>
+<label><input type="checkbox" name="enabled"> 开放绘画</label><button type="submit">保存</button></fieldset></form>
+<p id="drawing-save-status" role="status"></p>
+<p>绘画配置由接收器启动时载入。原接收器已正常停止时可修改，下一次正常启动后显示生效版本。</p>
+<details id="setting-attachments"><summary>主私聊已保存附件</summary>
+<form id="attachment-search-form"><label for="attachment-name">按文件名筛选</label> <input id="attachment-name" name="name" maxlength="120"><button type="submit">查找附件</button></form>
+<p id="attachment-status" role="status">展开后可查找主私聊已保存附件。</p><div id="attachment-results" class="field-list"></div>
+<p class="muted">停止使用会阻止后续读取该附件；原始文件会保留。同一份旧缓存若混有多个附件，其他内容也可能随缓存一并退出上下文。列表只显示文件名和来源标识，不显示本机路径或文件内容。</p></details>
+<p>最近执行结果可在 <a href="/agent">执行面板</a> 查看。</p></details>
+<p class="muted">刷新只读取状态。</p></section>
+</main><footer class="foot"><span id="snapshot-time">状态快照：尚未读取</span><span>本地人物面板</span></footer>
+</div>
+<script>
+(()=>{
+'use strict';
+const tokenKey='gptniang-panel-token:1.1.9:'+location.origin;
+function recoverPanelToken(){
+  const fromHash=location.hash.slice(1),valid=value=>/^[A-Za-z0-9_-]{32,128}$/.test(value);
+  if(valid(fromHash)){
+    try{
+      sessionStorage.setItem(tokenKey,fromHash);
+      history.replaceState(null,'',location.pathname);
+    }catch{}
+    return fromHash;
+  }
+  try{
+    if(fromHash)sessionStorage.removeItem(tokenKey);
+    const cached=sessionStorage.getItem(tokenKey)||'';
+    return valid(cached)?cached:'';
+  }catch{return ''}
+}
+const token=recoverPanelToken(),el=id=>document.getElementById(id);
+const statuses={queued:'已排队',running:'执行中',completed:'已完成',succeeded:'已完成',result_ready:'结果已生成',failed:'失败',unknown:'未知',unavailable:'暂不可用',connected:'已连接',disconnected:'已断开',idle:'空闲',active:'活动中',receiving:'接收中',interrupted:'已中断',pending:'待确认',not_scheduled:'未排定',scheduled:'已排定',enabled:'已启用',disabled:'已停用',authorized:'已授权',unauthorized:'未授权',error:'异常',stale:'已过期',unrecorded:'未记录'};
+const display=value=>typeof value==='string'||typeof value==='number'||typeof value==='boolean'?String(value):'';
+const stateLabel=value=>statuses[display(value)]||display(value)||'未记录';
+function formatTime(value){if(!value)return '';const date=new Date(value);if(Number.isNaN(date.getTime()))return '时间格式无效';return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(date)}
+function node(tag,className,text){const item=document.createElement(tag);if(className)item.className=className;if(text!==undefined)item.textContent=text;return item}
+function fieldCard(title,field){
+  const card=node('div','field'),top=node('div','field-top');
+  top.append(node('span','field-label',title),node('span','field-state',display(field?.label)||stateLabel(field?.state)));
+  card.append(top);
+  if(field?.detail)card.append(node('div','field-detail',display(field.detail)));
+  if(title==='最近一次感受'&&field?.source_occurred_at)card.append(node('div','muted field-meta','这是 '+formatTime(field.source_occurred_at)+' 的记录，不代表当前感受。'));
+  const meta=[];
+  if(field?.source)meta.push('来源：'+display(field.source));
+  if(field?.source_occurred_at)meta.push('经历时间：'+formatTime(field.source_occurred_at));
+  if(field?.updated_at)meta.push('状态更新：'+formatTime(field.updated_at));
+  if(field?.last_tick_at)meta.push('最近运行心跳：'+formatTime(field.last_tick_at));
+  if(field?.next_tick_at)meta.push('下次内部巡检：'+formatTime(field.next_tick_at));
+  if(field?.next_slot_at)meta.push('可能唤醒机会：'+formatTime(field.next_slot_at));
+  if(field?.valid_until)meta.push('自述有效至：'+formatTime(field.valid_until));
+  if(field?.eligible_after)meta.push('安静时段结束：'+formatTime(field.eligible_after));
+  if(field?.observed_at&&!field?.source_occurred_at&&!field?.updated_at)meta.push('观测时间：'+formatTime(field.observed_at));
+  if(field?.due_at){
+    const due=new Date(field.due_at).getTime();
+    if(Number.isFinite(due)){
+      meta.push('下次检查：'+formatTime(field.due_at));
+      if(field.state==='scheduled'&&due>Date.now())meta.push('约 '+Math.ceil((due-Date.now())/60000)+' 分钟后');
+    }
+  }
+  if(meta.length)card.append(node('div','muted field-meta',meta.join(' · ')));
+  return card;
+}
+function moduleCard(item,channel){const card=node('details','module'),name=display(item?.label)||'未命名模块',status=display(item?.status_label)||stateLabel(item?.state);card.dataset.moduleId=display(item?.id);const summary=node('summary');summary.append(node('span','module-name',name),node('span','module-state '+(['ready','receiving','connected'].includes(item?.state)?'state-good':['not_running','disconnected','error','failed'].includes(item?.state)?'state-bad':'state-warn'),' · '+status));card.append(summary);if(item?.detail)card.append(node('div','module-detail',display(item.detail)));const meta=[];if(item?.source)meta.push('来源：'+display(item.source));if(item?.observed_at)meta.push('观察：'+formatTime(item.observed_at));if(meta.length)card.append(node('div','muted field-meta',meta.join(' · ')));const link=node('a','muted','对应设置指引');const id=display(item?.id);link.href=channel||id==='qq'?'#setting-qq':id==='bili'||id==='bilibili'?'#setting-bili':'#setting-tools';link.addEventListener('click',event=>{const section=document.getElementById(link.hash.slice(1));if(!section)return;event.preventDefault();section.open=true;section.querySelector('summary').focus();section.scrollIntoView({block:'nearest'});});card.append(link);return card}
+function validate(data){if(!data||data.schema!=='nai-persona-status-v1'||typeof data.observed_at!=='string'||!data.brain||!data.persona||!Array.isArray(data.channels)||!Array.isArray(data.tools))throw new Error('状态格式不符合 nai-persona-status-v1')}
+function eventCard(event){
+  const card=node('div','field');
+  card.append(node('div','field-label',display(event.label)),
+              node('div','muted field-meta',formatTime(event.at)+' · '+display(event.source)));
+  return card;
+}
+function renderTools(data){
+  const open=new Set([...document.querySelectorAll('details[data-module-id][open]')].map(card=>card.dataset.moduleId));
+  const affected=data.channels.filter(item=>item.evidence?.interruption);
+  const latest=affected.filter(item=>item.evidence.choice)
+    .sort((a,b)=>Date.parse(b.evidence.choice.at)-Date.parse(a.evidence.choice.at))[0];
+  el('recent-choice').replaceChildren(latest?eventCard(latest.evidence.choice):node('p','muted','暂无可核实的角色选择记录'));
+  el('qq-impact').textContent=affected.length?'QQ 有会话接收中断，后续消息是否抵达奈需要看接收记录。':'';
+  const qq=moduleCard({id:'qq',label:'QQ',state:affected.length?'not_running':'declared',
+    status_label:affected.length?'部分接收中断':'查看各会话接收状态'},false);
+  const channels=data.channels.map(item=>{
+    const card=moduleCard(item,true);
+    if(item.evidence?.interruption){
+      const history=node('div','field-list');
+      for(const event of [item.evidence.choice,item.evidence.interruption])if(event)history.append(eventCard(event));
+      card.append(history);
+    }
+    return card;
+  });
+  const routes=node('div','modules');
+  routes.append(...(channels.length?channels:[node('p','muted','接口未提供会话接收状态')]));
+  qq.append(routes);
+  const tools=[qq,...data.tools.filter(item=>item.id!=='qq-chat').map(item=>moduleCard(item,false))];
+  for(const card of [...channels,...tools])card.open=open.has(card.dataset.moduleId);
+  el('tools').replaceChildren(...tools);
+  const inspect=el('inspect-qq');
+  inspect.hidden=!affected.length;
+  inspect.onclick=()=>{
+    qq.open=true;
+    const target=affected.length===1?channels[data.channels.indexOf(affected[0])]:qq;
+    target.open=true;
+    target.querySelector('summary').focus();
+    target.scrollIntoView({block:'nearest'});
+  };
+}
+function render(data){
+  validate(data);
+  el('experiences-nav').hidden=data.experience_view!==true;
+  const connection=data.brain.connection||{},activity=data.brain.activity||{},connState=display(connection.state);
+  const conn=el('connection');
+  conn.textContent='● '+(display(connection.label)||stateLabel(connection.state));
+  conn.className='status'+(['connected','ok','ready'].includes(connState)?' state-good':['disconnected','failed','error','unavailable'].includes(connState)?' state-bad':' state-warn');
+  el('activity-title').textContent=display(activity.label)?' · '+display(activity.label):'';
+  el('activity-detail').textContent=display(activity.detail)||(activity.source?'来源：'+display(activity.source):'当前没有可显示的状态说明');
+  el('activity-state').textContent='工作状态：'+(display(activity.label)||stateLabel(activity.state));
+  const fields=[['心情',data.persona.mood],['最近一次感受',data.persona.last_feeling],['正在关注',data.persona.interest]];
+  el('persona-fields').replaceChildren(...fields.map(([title,value])=>fieldCard(title,value)));
+  const interest=data.persona.interest;
+  el('interest-empty').hidden=Boolean(interest&&interest.state!=='unrecorded'&&interest.state!=='unknown'&&interest.label!=='未记录');
+  const runtime=data.brain.runtime||{state:'unknown',label:'尚未部署或未取得运行心跳证据',detail:'桌面执行入口或 QQ 在线状态不能证明奈自己的心跳正在运行。',source:'个人运行状态描述符缺失'};
+  el('personal-runtime').replaceChildren(fieldCard('自主运行',runtime));
+  const last=runtime.last_result;
+  if(last&&typeof last==='object'){
+    const names={mood_wake:'主动唤醒',mood_daily:'每日规则',settled:'已结算',completed:'执行完成',not_started:'未直接发送',accepted:'已受理',unknown:'回执不明'};
+    const summary=['kind','status','execution_state','send_state'].map(key=>typeof last[key]==='string'?(names[last[key]]||stateLabel(last[key])):'').filter(Boolean);
+    el('personal-runtime').append(node('p','muted field-meta','运行器最近结果：'+summary.join(' · ')));
+  }
+  const wake=data.persona.last_actual_wake||{state:'unavailable',label:'实际唤醒记录暂不可核实'};
+  if(wake.state==='recorded'){
+    const lines=['执行：'+stateLabel(wake.execution_state)];
+    lines.push(wake.role_choice==='silent'?'角色选择：静默收尾；未发起 QQ 发送。':'角色选择或 QQ 最终投递尚无本卡可核实的记录。');
+    lines.push(wake.reading==='not_recorded'?'本次唤醒没有关联阅读记录；没有关联的新知识记录。':wake.reading==='associated_records'?'有关联学习任务；是否读完或形成新知识，请按原学习记录核对。':'本次阅读与新知识记录暂不可核实。');
+    const card=fieldCard('最近一次实际唤醒',{state:'recorded',label:wake.role_choice==='silent'?'静默收尾':stateLabel(wake.execution_state),detail:lines.join(' '),source:wake.source,source_occurred_at:wake.occurred_at});
+    if(wake.settled_at)card.append(node('div','muted field-meta','结算时间：'+formatTime(wake.settled_at)));
+    card.append(node('div','muted field-meta','事件：'+display(wake.event_id)));
+    el('last-personal-wake').replaceChildren(card);
+  }else el('last-personal-wake').replaceChildren(fieldCard('最近一次实际唤醒',wake));
+
+  const privateChannel=(data.channels||[]).find(item=>item.id==='qq-private');
+  el('qq-transport').textContent=privateChannel?[display(privateChannel.status_label||privateChannel.label)+' · '+display(privateChannel.detail||privateChannel.source||'状态来源：QQ 接收器')]: '未取得 QQ 私聊接收状态';
+  el('next-wake').replaceChildren(fieldCard('下一次主动看看',data.persona.next_wake));
+  const daily=data.persona.daily_mood;
+  if(daily?.state==='ready'){
+    const card={sunny:'晴朗',ordinary:'平常',cloudy:'阴天'}[daily.card_id]||'待定';
+    const rules=Array.isArray(daily.rules)&&daily.rules.length?daily.rules.join('、'):'无';
+    const ruleLabel={pending:'待生成',started:'生成中',complete:'已冻结',fallback:'固定回退'}[daily.rules_status]||'待核';
+    const mood=node('p','muted','今日 '+card+' · 初始 '+daily.initial_mood+' · 当前 '+daily.current_mood+' · 规则 '+ruleLabel);
+    el('next-wake').append(mood,node('p','muted','普通通过点 '+rules+' · 1 和 20 必定唤醒'));
+    if(daily.rules_status==='fallback'&&daily.rules_reason)el('next-wake').append(node('p','muted','回退原因 '+daily.rules_reason));
+    if(daily.inherited_from)el('next-wake').append(node('p','muted','继承 '+daily.inherited_from+' 的结束心情 '+daily.inherited_value));
+    if(daily.last_dice){const dice=daily.last_dice;
+      const decision={critical_low:'唤醒，心情下降',critical_high:'唤醒，心情提升',ordinary_wake:'唤醒',ordinary_pass:'留白'}[dice.outcome]||'待核';
+      el('next-wake').append(node('p','muted','最近骰点 '+dice.point+' · '+decision+' · '+dice.before_mood+' → '+dice.after_mood));
+    }
+    if(daily.last_conversation){const change=daily.last_conversation;
+      el('next-wake').append(node('p','muted','最近对话影响 '+change.before_mood+' → '+change.after_mood+' · '+formatTime(change.settled_at)));
+    }
+  }
+  const settings=(data.channels||[]).find(item=>item.id==='qq-private')?.heartbeat_diagnostic?.effective_settings;
+  el('heartbeat-settings').textContent=settings
+    ?`安静时段 ${settings.quiet_start_hour}:00–${settings.quiet_end_hour}:00 · ${settings.timezone} · 每日上限 ${settings.daily_limit} · 版本 ${settings.version} · ${formatTime(settings.observed_at)} 读回`
+    :'等待运行器读回。';
+  renderTools(data);
+  el('snapshot-time').textContent='状态快照：'+(formatTime(data.observed_at)||'时间未知');
+}
+let lastGood=null,lastSuccessAt=0,inFlight=false;
+function markStale(message){const alert=el('refresh-alert'),age=lastSuccessAt?Math.max(0,Math.floor((Date.now()-lastSuccessAt)/1000)):null;alert.textContent=(lastGood?'状态刷新失败，以下保留上次成功快照，已过期'+(age===null?'':' '+age+' 秒')+'。':'暂时无法读取人物状态。')+' '+message;alert.className='notice error';alert.hidden=false;if(lastGood)el('snapshot-time').textContent='状态快照：'+formatTime(lastGood.observed_at)+' · 已过期'}
+async function refresh(){if(inFlight)return;inFlight=true;try{const response=await fetch('/api/persona-status',{method:'GET',headers:{'Authorization':'Bearer '+token,'X-CSRF-Token':token}});if(response.status===403)throw new Error('认证已失效，请通过插件重新打开面板');if(!response.ok)throw new Error('本机面板请求失败（HTTP '+response.status+'）');const data=await response.json();validate(data);render(data);lastGood=data;lastSuccessAt=Date.now();const alert=el('refresh-alert');alert.hidden=true;alert.textContent='';alert.className='notice'}catch(error){markStale(error?.message||'未知错误')}finally{inFlight=false}}
+el('settings-nav').addEventListener('click',event=>{event.preventDefault();el('settings-guide').scrollIntoView({block:'start'});el('setting-codex').querySelector('summary').focus();});
+const settingsForm=el('activity-settings-form'), saveStatus=el('activity-save-status');
+const settingsFields=['quiet_start_hour','quiet_end_hour','daily_limit'];
+let savedVersion=null;
+async function readOrSaveSettings(payload){
+  const fieldset=settingsForm.querySelector('fieldset');fieldset.disabled=true;
+  try{
+    const headers={Authorization:'Bearer '+token,'X-CSRF-Token':token};
+    const options=payload?{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(payload)}:{headers};
+    const response=await fetch('/api/activity-settings',options);
+    if(response.status===409){
+      await readOrSaveSettings();
+      saveStatus.textContent='配置已变化，已尝试重新读取。确认当前值后再保存。';return;
+    }
+    if(response.status===400)throw new Error('请输入有效小时和每日上限，安静结束小时须小于开始小时。');
+    if(!response.ok)throw new Error('无法读取或保存，请重新打开此设置。');
+    const data=await response.json();
+    savedVersion=data.version;
+    for(const key of settingsFields)settingsForm.elements[key].value=data[key];
+    saveStatus.textContent=(payload?'已保存，等待心跳读回 · ':'已保存配置 · ')+data.timezone+' · 版本 '+savedVersion;
+    if(payload)void refresh();
+  }catch(error){if(!payload)savedVersion=null;saveStatus.textContent=error.message;}
+  finally{fieldset.disabled=!savedVersion;}
+}
+el('activity-adjustment').addEventListener('toggle',event=>{if(event.currentTarget.open&&!savedVersion)void readOrSaveSettings();});
+settingsForm.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(savedVersion)void readOrSaveSettings({version:savedVersion,...Object.fromEntries(settingsFields.map(key=>[key,settingsForm.elements[key].valueAsNumber]))});
+});
+const settingsHeaders={Authorization:'Bearer '+token,'X-CSRF-Token':token};
+const traceStatuses={queued:'排队中',started:'处理中',settled:'已结算',interrupted:'中断',cancelled:'已取消',unknown:'未知',pending:'待确认',not_applicable:'不适用',not_sent:'未发送',sent:'已发送',accepted:'已受理',delivered:'已送达',failed:'失败',refused:'已拒绝',silent:'静默结束',completed:'已完成',succeeded:'已完成',attempting:'正在尝试',sending:'发送中',sent_unknown:'发送结果未知'};
+const traceStatus=value=>traceStatuses[display(value)]||display(value)||'未知';
+function validTraceId(value){return value===null||value===undefined||typeof value==='string'&&value.length<=256}
+function validateTrace(data){if(!data||data.schema!=='nai-event-trace-v1'||!Array.isArray(data.events)||data.events.length>50||!['ok','no_scopes','not_observed'].includes(data.status))throw new Error('事件轨迹格式无效');for(const item of data.events){if(!item||typeof item.event_id!=='string'||item.event_id.length>256||typeof item.kind!=='string'||item.kind.length>128||typeof item.scope_label!=='string'||item.scope_label.length>128||!Number.isSafeInteger(item.seq)||item.seq<0||!['state','execution_state','send_state','task_id','result_id','run_id','created_at','claimed_at','settled_at'].every(key=>validTraceId(item[key])))throw new Error('事件轨迹字段无效')}}
+function traceRow(item){const row=node('article','trace-row'),top=node('div','trace-top');const kind=node('span','trace-kind',item.kind);kind.title=item.kind;top.append(kind,node('span','trace-seq','#'+item.seq));row.append(top,node('div','muted field-meta',item.scope_label));const id=node('div','muted field-meta','事件 ID：'+item.event_id);id.title=item.event_id;row.append(id);const links=[];if(item.task_id)links.push('任务 '+item.task_id);if(item.run_id)links.push('运行 '+item.run_id);if(item.result_id)links.push('结果 '+item.result_id);if(links.length)row.append(node('div','trace-meta',links.join(' · ')));const states=[];states.push('处理 '+traceStatus(item.execution_state));if(item.deliveries?.length){for(const delivery of item.deliveries){const label=delivery.target==='private'?'主人私聊':'QQ 空间';const state={pending:'待处理',accepted:'已受理',unknown:'结果未知',unavailable:'未发送',rejected:'拒绝'}[delivery.state];if(state)states.push(label+' '+state)}}else states.push('发送 '+traceStatus(item.send_state));if(item.state)states.push('队列 '+traceStatus(item.state));if(item.recovery_pending===true)states.push('等原接收器核对并接续');row.append(node('div','trace-meta',states.join(' · ')));const times=[];if(item.created_at)times.push('入队 '+formatTime(item.created_at));if(item.claimed_at)times.push('领取 '+formatTime(item.claimed_at));if(item.settled_at)times.push('结算 '+formatTime(item.settled_at));if(times.length)row.append(node('div','muted field-meta',times.join(' · ')));return row}
+let traceInFlight=false,traceRequest=0;
+async function refreshEventTrace(){if(traceInFlight)return;traceInFlight=true;const request=++traceRequest;const status=el('event-trace-status'),list=el('event-trace-list');status.textContent='正在读取最近 50 条只读事件…';try{const response=await fetch('/api/event-trace?limit=50',{method:'GET',headers:settingsHeaders});if(response.status===403)throw new Error('认证已失效，请通过插件重新打开面板');if(!response.ok)throw new Error('轨迹读取暂不可用（HTTP '+response.status+'）');const data=await response.json();validateTrace(data);if(request!==traceRequest)return;list.replaceChildren(...data.events.map(traceRow));status.textContent=data.events.length?'显示 '+data.events.length+' 条事件 · '+(formatTime(data.observed_at)||'观测时间未知'):data.status==='no_scopes'?'当前没有可读取的活动会话。':data.status==='not_observed'?'尚未有共享队列运行记录。':'当前没有可显示的事件。';}catch(error){if(request===traceRequest){list.replaceChildren();status.textContent=error?.message||'轨迹读取暂不可用。';}}finally{traceInFlight=false}}
+el('event-trace-refresh').addEventListener('click',()=>void refreshEventTrace());
+const drawingForm=el('drawing-settings-form'), drawingStatus=el('drawing-save-status');
+let drawingVersion=null;
+async function readOrSaveDrawing(payload){
+  const fieldset=drawingForm.querySelector('fieldset');fieldset.disabled=true;
+  try{
+    const options=payload?{method:'POST',headers:{...settingsHeaders,'Content-Type':'application/json'},body:JSON.stringify(payload)}:{headers:settingsHeaders};
+    const response=await fetch('/api/drawing-settings',options);
+    if(response.status===409){await readOrSaveDrawing();drawingStatus.textContent+=' · 状态或配置已变化，请核对后再试。';return;}
+    if(!response.ok)throw new Error('暂时无法读取或保存主私聊绘画设置。');
+    const data=await response.json();drawingVersion=data.version;
+    drawingForm.elements.enabled.checked=data.configured_enabled;
+    drawingStatus.textContent='已保存版本 '+data.version+(data.effective_version?' · 已由接收器加载 '+data.effective_version:' · 暂无接收器加载回执');
+    fieldset.disabled=!data.editable;
+  }catch(error){drawingStatus.textContent=error.message;}
+}
+el('setting-tools').addEventListener('toggle',event=>{if(event.currentTarget.open)void readOrSaveDrawing();});
+drawingForm.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(drawingVersion)void readOrSaveDrawing({version:drawingVersion,enabled:drawingForm.elements.enabled.checked});
+});
+const attachmentForm=el('attachment-search-form'),attachmentResults=el('attachment-results'),attachmentStatus=el('attachment-status');
+const attachmentErrors={REGISTRY_NOT_FOUND:'当前主私聊暂无可读的已保存附件清单',REGISTRY_READ_FAILED:'附件清单读取失败',FORGOTTEN_SOURCE_READ_FAILED:'来源状态暂不可核对',ORIGINAL_HASH_MISMATCH:'附件原件校验失败',ORIGINAL_OBJECT_INVALID:'附件原件不可用',SOURCE_ARTIFACT_MISMATCH:'来源与附件不匹配',ARTIFACT_NOT_FOUND:'该附件已不在可操作清单中',REGISTRY_BUSY:'附件清单正由其他操作更新，请稍后重新查找',REGISTRY_WRITE_FAILED:'停止使用状态未能保存',OWNER_SCOPE_UNAVAILABLE:'主私聊范围当前不可用',ATTACHMENT_LOOKUP_FAILED:'附件查询失败',ATTACHMENT_STOP_FAILED:'停止使用失败'};
+function attachmentError(code){return attachmentErrors[code]||'操作失败'+(code?'（'+code+'）':'');}
+function requestId(){const bytes=new Uint8Array(24);crypto.getRandomValues(bytes);return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');}
+let attachmentQuery=0;
+async function findAttachments(){const query=++attachmentQuery;attachmentStatus.textContent='正在查找…';attachmentResults.replaceChildren();try{const term=attachmentForm.elements.name.value.trim();const response=await fetch('/api/private-attachments'+(term?'?name='+encodeURIComponent(term):''),{headers:settingsHeaders});if(!response.ok)throw new Error('HTTP '+response.status);const data=await response.json();if(query!==attachmentQuery)return;if(data.status!=='ok'){attachmentStatus.textContent=attachmentError(data.code);return;}attachmentStatus.textContent=data.artifacts.length?'找到 '+data.artifacts.length+' 个可用附件。':'当前没有可用附件。';for(const item of data.artifacts){const row=node('div','field'),top=node('div','field-top'),label=node('span','field-label',item.fileName),source=node('span','field-state','来源消息 '+item.sourceMessageId);top.append(label,source);row.append(top);if(item.savedAt)row.append(node('div','muted field-meta','保存时间：'+item.savedAt));const stop=node('button','button','停止使用'),actionRequestId=requestId();stop.type='button';stop.addEventListener('click',()=>void stopAttachment(item,actionRequestId,stop,row));row.append(stop);attachmentResults.append(row);}}catch(error){if(query===attachmentQuery)attachmentStatus.textContent='附件查询暂不可用。 '+(error?.message||'');}}
+async function stopAttachment(item,actionRequestId,button,row){if(button.disabled)return;button.disabled=true;attachmentStatus.textContent='正在提交停止使用…';try{const response=await fetch('/api/private-attachment-stop',{method:'POST',headers:{...settingsHeaders,'Content-Type':'application/json'},body:JSON.stringify({sourceMessageId:item.sourceMessageId,artifactId:item.artifactId,requestId:actionRequestId})});const data=await response.json();if(!response.ok||data.status!=='stopped'||data.artifactId!==item.artifactId||data.sourceMessageId!==item.sourceMessageId||data.originalRetained!==true||data.entryScope!=='owner_primary_private'||typeof data.stoppedAt!=='string'){button.disabled=false;attachmentStatus.textContent=attachmentError(data.code);return;}button.textContent='已停用';row.append(node('div','muted field-meta','生效时间：'+(formatTime(data.stoppedAt)||data.stoppedAt)+' · 入口范围：主人主私聊'));row.append(node('div','muted field-meta','已停止后续使用；原始附件文件保留。'));attachmentStatus.textContent=data.idempotent?'该附件此前已停用，原始文件仍保留。':'附件已停止使用，原始文件仍保留。';}catch(error){button.disabled=false;attachmentStatus.textContent='停止使用结果暂不可确认。可再次点击以核对同一操作结果。 '+(error?.message||'');}}
+attachmentForm.addEventListener('submit',event=>{event.preventDefault();void findAttachments();});
+el('setting-attachments').addEventListener('toggle',event=>{if(event.currentTarget.open)void findAttachments();});
+async function readSetup(){
+  try{
+    const response=await fetch('/api/owner-setup',{headers:settingsHeaders});
+    if(!response.ok)throw new Error('暂时无法读取设置来源。');
+    const {persona,bilibili}=await response.json();
+    el('persona-source-status').textContent=persona.version?'原角色卡 '+persona.source+' · 保存版本 '+persona.version:'角色卡来源暂不可读。';
+    el('bili-setup-status').textContent=bilibili.configured?'主动探索已绑定授权 · '+(formatTime(bilibili.saved_at)||'授权时间未知')
+      :bilibili.bound?'主动探索的授权文件暂不可用。':'当前主动探索入口尚未绑定账号授权。';
+  }catch(error){el('persona-source-status').textContent=el('bili-setup-status').textContent=error.message;}
+}
+for(const id of ['setting-persona','setting-bili'])el(id).addEventListener('toggle',event=>{if(event.currentTarget.open)void readSetup();});
+let roleCardVersion=null, roleCardBusy=false, roleCardConflict=false;
+const roleCardForm=el('role-card-form'),roleCardText=el('role-card-text');
+const roleCardStatus=el('role-card-save-status'),roleCardSubmit=roleCardForm.querySelector('button');
+const roleCardActions=el('role-card-conflict-actions'),roleCardReload=el('role-card-reload');
+function updateRoleCardControls(){
+  roleCardText.disabled=!roleCardVersion;
+  roleCardText.readOnly=roleCardBusy;
+  roleCardSubmit.disabled=!roleCardVersion||roleCardBusy||roleCardConflict;
+  roleCardActions.hidden=!roleCardConflict;
+  roleCardReload.disabled=roleCardBusy;
+}
+function showRoleCard(data){
+  roleCardVersion=data.version;
+  roleCardText.value=data.text;
+  roleCardConflict=false;
+  el('persona-source-status').textContent='共享源 '+data.source+' · 保存版 '+data.version;
+  const proof=data.consumption||{};
+  const consumers=data.consumptions||((proof.status==='current'||proof.status==='stale')?[proof]:[]);
+  el('role-card-proof').textContent='各角色入口最近一次成功装配';
+  const labels={'companion_model.generate':'QQ 私聊入口','companion_group_model.generate':'QQ 群入口','gptniang-core.desktop_hook.UserPromptSubmit':'Codex Hook 入口'};
+  const byConsumer=new Map(consumers.map(item=>[item.consumer,item]));
+  el('role-card-consumers').replaceChildren(...Object.entries(labels).map(([id,label])=>{
+    const item=byConsumer.get(id),row=node('div','field');
+    row.append(node('div','field-label',label),node('div','field-state',
+      !item?'尚无装配回执':item.status==='current'?'与保存版一致':'与当前保存版不同'));
+    if(item)row.append(node('div','muted field-meta',item.sha256+' · '+(formatTime(item.loaded_at)||item.loaded_at)));
+    return row;
+  }));
+}
+async function readRoleCard(){
+  if(roleCardBusy)return;
+  roleCardBusy=true;updateRoleCardControls();
+  try{
+    const response=await fetch('/api/role-card',{headers:settingsHeaders});
+    if(!response.ok)throw new Error('暂时无法读取角色卡。');
+    showRoleCard(await response.json());
+    roleCardStatus.textContent='';
+  }catch(error){roleCardStatus.textContent=error.message;}
+  finally{roleCardBusy=false;updateRoleCardControls();}
+}
+roleCardForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!roleCardVersion||roleCardBusy||roleCardConflict)return;
+  roleCardBusy=true;updateRoleCardControls();
+  try{
+    const response=await fetch('/api/role-card',{method:'POST',headers:{...settingsHeaders,'Content-Type':'application/json'},body:JSON.stringify({text:roleCardText.value,version:roleCardVersion})});
+    if(response.status===409){
+      roleCardConflict=true;
+      roleCardStatus.textContent='角色卡已在别处更新。你的草稿仍在编辑框，可以先复制，再选择是否加载最新版。';
+      return;
+    }
+    if(response.status===400)throw new Error('角色卡内容无效或超过长度限制。');
+    if(!response.ok)throw new Error('无法保存角色卡。');
+    showRoleCard(await response.json());
+    roleCardStatus.textContent='角色卡已保存，等待角色入口装配。';
+  }catch(error){roleCardStatus.textContent=error.message;}
+  finally{roleCardBusy=false;updateRoleCardControls();}
+});
+el('role-card-copy').addEventListener('click',async ()=>{
+  try{
+    await navigator.clipboard.writeText(roleCardText.value);
+    roleCardStatus.textContent='草稿已复制。角色卡版本仍有冲突。';
+  }catch{
+    roleCardText.focus();roleCardText.select();
+    roleCardStatus.textContent='已选中草稿，按 Ctrl+C 复制。角色卡版本仍有冲突。';
+  }
+});
+roleCardReload.addEventListener('click',()=>void readRoleCard());
+el('setting-persona').addEventListener('toggle',event=>{if(event.currentTarget.open&&!roleCardVersion)void readRoleCard();});
+const appearanceSection=el('setting-appearance');
+const appearancePreview=el('appearance-preview');
+const appearanceCorrection=el('appearance-correction');
+let appearanceCurrent=null,previewUrl=null,appearanceBusy=false,appearanceRead=0;
+const thumbnailUrls=new Map();
+const recognitionLabels={pending:'等待看图',recognized:'奈已查看',failed:'识别失败，可重试',unrecognized:'没能确认图中细节，可重试',owner_corrected:'主人已确认'};
+async function readAppearance(){
+  const read=++appearanceRead;
+  const result=await fetch('/api/appearance',{headers:settingsHeaders});
+  if(!result.ok)throw new Error('暂时无法读取形象。');
+  const data=await result.json(),current=data.current;
+  if(read!==appearanceRead)return;
+  const selectionChanged=appearanceCurrent?.asset?.asset_id!==current?.asset?.asset_id;
+  appearanceCurrent=current;
+  appearanceCorrection.hidden=!current.asset;
+  el('appearance-state').textContent=current.asset?'当前主形象 · '+(recognitionLabels[current.recognition?.status]||'等待状态'):'尚未选择主形象。';
+  if(document.activeElement!==appearanceCorrection.elements.description)
+    appearanceCorrection.elements.description.value=current.description?.text||'';
+  if(selectionChanged||current.asset&&!previewUrl){
+    if(previewUrl)URL.revokeObjectURL(previewUrl);
+    previewUrl=null;appearancePreview.removeAttribute('src');appearancePreview.hidden=true;
+    if(current.asset){
+      const image=await fetch('/api/appearance/image?id='+encodeURIComponent(current.asset.asset_id),{headers:settingsHeaders});
+      if(image.ok&&read===appearanceRead&&appearanceCurrent?.asset?.asset_id===current.asset.asset_id){
+        previewUrl=URL.createObjectURL(await image.blob());appearancePreview.src=previewUrl;appearancePreview.hidden=false;
+      }
+    }
+  }
+  if(read!==appearanceRead)return;
+  const assetIds=new Set(data.assets.map(asset=>asset.asset_id));
+  for(const [assetId,url] of thumbnailUrls){if(!assetIds.has(assetId)){URL.revokeObjectURL(url);thumbnailUrls.delete(assetId);}}
+  const rows=data.assets.map(asset=>{
+    const row=node('div','field');
+    const thumb=document.createElement('img');thumb.alt='形象缩略图';thumb.width=64;thumb.height=64;
+    thumb.style.cssText='object-fit:cover;border-radius:8px;vertical-align:middle;margin-right:8px';
+    if(thumbnailUrls.has(asset.asset_id))thumb.src=thumbnailUrls.get(asset.asset_id);
+    else void fetch('/api/appearance/thumbnail?id='+encodeURIComponent(asset.asset_id),{headers:settingsHeaders})
+      .then(response=>response.ok?response.blob():null).then(blob=>{
+        if(blob&&read===appearanceRead){const url=URL.createObjectURL(blob);thumbnailUrls.set(asset.asset_id,url);thumb.src=url;}
+      }).catch(()=>{});
+    row.append(thumb);
+    row.append(node('span','muted',asset.width+' × '+asset.height+' · '+asset.mime_type.split('/').at(-1)+' '));
+    const select=node('button','button',current.asset?.asset_id===asset.asset_id?'当前主形象':'设为主形象');
+    select.type='button';select.disabled=current.asset?.asset_id===asset.asset_id;
+    select.onclick=()=>void changeAppearance({action:'select',asset_id:asset.asset_id});
+    const remove=node('button','button','删除');remove.type='button';
+    remove.onclick=()=>{if(window.confirm('删除这张形象图？'))void changeAppearance({action:'delete',asset_id:asset.asset_id});};
+    row.append(select,remove);return row;
+  });
+  el('appearance-assets').replaceChildren(...rows);
+}
+async function appearanceAction(operation){
+  if(appearanceBusy)return;
+  appearanceBusy=true;
+  const state=el('appearance-action');state.textContent='处理中…';
+  try{
+    const response=await operation();const result=await response.json();
+    if(!response.ok){const messages={IMAGE_EMPTY:'请选择图片。',image_size_limit:'图片超出 8 MiB 限制。',IMAGE_TOO_LARGE:'图片超出 8 MiB 限制。',
+      IMAGE_FORMAT_UNSUPPORTED:'只支持 PNG、JPEG、WebP。',IMAGE_DECODE_FAILED:'图片无法解码，请确认文件格式完整。',
+      IMAGE_DIMENSIONS_EXCEEDED:'图片尺寸过大。',appearance_library_full:'形象图库已满，可先删除不用的图片。',appearance_changed:'主形象已变更，请刷新后再试。'};
+      throw new Error(messages[result.error]||'形象操作暂未完成。');}
+    await readAppearance();state.textContent='已保存。';
+  }catch(error){state.textContent=error.message||'形象暂不可用。';}
+  finally{appearanceBusy=false;}
+}
+function changeAppearance(payload){
+  return appearanceAction(()=>fetch('/api/appearance',{method:'POST',headers:{...settingsHeaders,'Content-Type':'application/json'},body:JSON.stringify(payload)}));
+}
+el('appearance-upload').onsubmit=event=>{
+  event.preventDefault();const file=event.currentTarget.elements.image.files[0];
+  if(file)void appearanceAction(()=>fetch('/api/appearance/upload',{method:'POST',headers:{...settingsHeaders,'Content-Type':'application/octet-stream'},body:file}));
+};
+appearanceCorrection.onsubmit=event=>{
+  event.preventDefault();if(appearanceCurrent?.asset)void changeAppearance({action:'correct',asset_id:appearanceCurrent.asset.asset_id,version:appearanceCurrent.version,description:appearanceCorrection.elements.description.value});
+};
+el('appearance-retry').onclick=()=>{if(appearanceCurrent?.asset)void changeAppearance({action:'retry',asset_id:appearanceCurrent.asset.asset_id,version:appearanceCurrent.version});};
+function refreshAppearance(){if(appearanceSection.open&&!appearanceBusy)void readAppearance().catch(error=>{el('appearance-state').textContent=error.message;});}
+appearanceSection.addEventListener('toggle',refreshAppearance);setInterval(refreshAppearance,10000);
+const growthRoute=el('growth-route'),growthSection=el('setting-growth'),growthState=el('growth-state');
+const growthKinds={memory:'记忆',habit:'习惯',feeling:'感受'};
+const growthStates={candidate:'待审',trial:'试用',retained:'保留',withdrawn:'已撤回',rejected:'已拒绝',expired:'已过期',deleted:'已删除'};
+let growthRead=0,growthBusy=false;
+async function readGrowth(){
+  if(!growthSection.open||growthBusy)return;
+  const version=++growthRead,route=growthRoute.value;
+  try{
+    const response=await fetch('/api/growth?route='+encodeURIComponent(route),{headers:settingsHeaders});
+    if(!response.ok)throw Error('该范围的成长记录暂不可读。');
+    const result=await response.json();
+    if(version!==growthRead)return;
+    growthRoute.replaceChildren(...result.routes.map(item=>new Option(item.label,item.key)));
+    growthRoute.value=route;
+    el('growth-items').replaceChildren(...result.items.map(item=>growthItem(route,item)));
+    growthState.textContent=result.items.length?'':'这个范围还没有成长记录。';
+  }catch(e){if(version===growthRead){el('growth-items').replaceChildren();growthState.textContent=e.message;}}
+}
+function growthItem(route,item){
+  const box=node('div','field');
+  box.append(node('strong',null,(growthKinds[item.kind]||item.kind)+' · '+(growthStates[item.state]||item.state)),node('p',null,item.summary));
+  const weight=Math.round(item.decay_weight*100),threshold=Math.round(item.recall_threshold*100);
+  box.append(node('small','muted',`版本 ${item.revision} · 独立提及 ${item.mention_count} · 实际采用 ${item.use_count}`+
+    (item.protected?' · 受保护':item.commitment?' · 承诺保留':` · 召回权重 ${weight}% / 门槛 ${threshold}%`)+
+    (item.review_required?' · 待复核':'')+(item.trial_deadline?' · 试用至 '+new Date(item.trial_deadline).toLocaleDateString('zh-CN'):'')));
+  const subjects=item.applicability.speaker_ids||[];
+  box.append(node('p','muted','适用范围 · '+(item.applicability.scenes||[]).map(x=>({private:'本私聊',group:'本群'}[x]||x)).join('、')+
+    (subjects.length?' · QQ '+subjects.join('、'):'')));
+  const basis=node('details');basis.append(node('summary',null,'来源与版本'));
+  for(const source of item.sources||[])basis.append(node('p','muted',source.status==='available'
+    ?`${formatTime(source.at)||'时间未知'} · ${source.excerpt} (${source.id})`:`${source.id||'原来源'} · 原文不可读`));
+  if(item.metadata?.source_plugin)basis.append(node('p','muted','能力来源 '+item.metadata.source_plugin));
+  const actions={propose:'从经历提议',modify:'主人纠正',protect:'设为保护',unprotect:'解除保护',retain:'主人保留',
+    reject:'主人拒绝',withdraw:'主人撤回',trial:'开始试用',trial_complete_review:'试用到期，待复核',weekly_retain:'按本周独立证据保留'};
+  for(const change of item.history||[])basis.append(node('p','muted',`版本 ${change.revision} · ${actions[change.action]||change.action} · ${formatTime(change.at)||'时间未知'}`+(change.summary?' · '+change.summary:'')));
+  box.append(basis);
+  if(item.state==='deleted')return box;
+  const commands=node('div','field-list');
+  const button=(label,action,onClick)=>{
+    const b=node('button','button',label);b.type='button';
+    b.onclick=onClick||(()=>void changeGrowth(route,item,action));commands.append(b);
+  };
+  if(item.state!=='retained')button('保留','retain');
+  if(item.state==='candidate'&&item.kind==='habit')button('开始试用','trial');
+  if(!['withdrawn','rejected'].includes(item.state)){
+    button(item.protected?'解除保护':'保护',item.protected?'unprotect':'protect');
+    button(item.state==='candidate'?'拒绝':'撤回',item.state==='candidate'?'reject':'withdraw');
+  }
+  button('删除派生记录','delete',()=>{if(window.confirm('删除这条成长记录及其修订正文？原消息和任务结果仍保留。'))void changeGrowth(route,item,'delete');});
+  box.append(commands);
+  const editor=node('details'),title=node('summary',null,'纠正与调整适用词'),form=node('form');
+  const summary=node('textarea');summary.value=item.summary;summary.maxLength=240;summary.required=true;summary.setAttribute('aria-label','纠正内容');
+  const terms=node('input');terms.value=(item.applicability.trigger_terms||[]).join('、');terms.setAttribute('aria-label','适用词，用顿号分隔');terms.maxLength=135;
+  const save=node('button','button','保存纠正');save.type='submit';form.append(summary,terms,save);
+  form.onsubmit=event=>{event.preventDefault();void changeGrowth(route,item,'modify',{summary:summary.value,trigger_terms:terms.value.split(/[、，,]/u).map(x=>x.trim()).filter(Boolean)});};
+  editor.append(title,form);box.append(editor);return box;
+}
+async function changeGrowth(route,item,action,fields={}){
+  if(growthBusy||growthRoute.value!==route)return;
+  growthBusy=true;growthRoute.disabled=true;++growthRead;
+  let message='';
+  try{
+    const response=await fetch('/api/growth',{method:'POST',headers:{...settingsHeaders,'Content-Type':'application/json'},
+      body:JSON.stringify({route,candidate_id:item.candidate_id,revision:item.revision,action,...fields})});
+    if(!response.ok)throw Error(response.status===409?'这条记录已有更新，已重新读取当前版本。':'操作未完成，请核对记录状态。');
+    message='已保存。';
+  }catch(e){message=e.message;}
+  finally{growthBusy=false;growthRoute.disabled=false;await readGrowth();growthState.textContent=message;}
+}
+growthSection.addEventListener('toggle',()=>void readGrowth());
+growthRoute.addEventListener('change',()=>{el('growth-items').replaceChildren();void readGrowth();});
+refresh();setInterval(refresh,5000);refreshEventTrace();setInterval(refreshEventTrace,10000);
+})();
+</script>
+</body>
+</html>
+
+

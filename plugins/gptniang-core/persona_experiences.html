@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>奈 · 经历</title>
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#fbfafc,#201d29);--surface:light-dark(#fff,#292432);--ink:light-dark(#29233b,#f0ebf9);--muted:light-dark(#655b76,#c5bbd7);--line:light-dark(#e9e3ef,#43394e);--iris:light-dark(#563e88,#cbb4ff);font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink)}
+body{max-width:780px;margin:auto;padding:22px;overflow-wrap:anywhere}header{display:flex;align-items:center;justify-content:space-between;gap:16px}h1{font-size:27px;margin:10px 0 16px}a{color:var(--iris)}form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}input,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--surface);color:inherit}input{flex:1;min-width:140px}button{cursor:pointer}article{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px 18px;margin:10px 0}h2{font-size:16px;margin:0 0 8px}.meta{color:var(--muted);font-size:13px}dt{font-weight:650;margin-top:8px}dd{margin:0;white-space:pre-wrap}#more[hidden]{display:none}
+</style>
+</head>
+<body>
+<header><h1>奈的经历</h1><a href="/">回到人物页</a></header>
+<main>
+<form id="search"><label for="view" id="view-label" hidden>记录类型</label><select id="view" hidden><option value="exploration">探索经历</option><option value="daily">日常经历</option></select><label for="query">找一段经历</label><input id="query" maxlength="120"><button type="submit">搜索</button></form>
+<p id="status" class="meta" aria-live="polite">正在读取经历。</p>
+<p id="settlements" class="meta" hidden></p>
+<p id="correction-status" role="status"></p>
+<section id="entries" aria-label="经历列表"></section>
+<button type="button" id="more" hidden>再看一些</button>
+</main>
+<script>
+(() => {
+  const key='gptniang-panel-token:1.1.9:'+location.origin;
+  const hash=location.hash.slice(1);
+  const valid=value=>/^[A-Za-z0-9_-]{32,128}$/.test(value);
+  let token=valid(hash)?hash:'';
+  try {
+    if(token){sessionStorage.setItem(key,token);history.replaceState(null,'',location.pathname);}
+    else {const saved=sessionStorage.getItem(key)||'';if(valid(saved))token=saved;}
+  } catch {}
+  const el=id=>document.getElementById(id);
+  const make=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;return node;};
+  const date=value=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
+  let cursor=null, revision=0;
+  function card(item){
+    const article=make('article',''),fields=make('dl','');
+    const archived=item.verification!=='verified';
+    article.append(make('h2',item.archived_activity||(item.occurred_at?date(item.occurred_at):item.id)));
+    if(archived){const note=make('div','旧版存档，未按当前来源规则复核');note.className='meta';article.append(note);}
+    for(const [label,text] of [
+      ['看到的原文',item.source_fact_excerpt],['那时的感受',item.feeling_at_time],
+      ['还想追问',item.follow_up_interest],['旧版资料记录',item.archived_facts],['当时的看法',item.archived_reflection]
+    ]){if(text)fields.append(make('dt',label),make('dd',text));}
+    const sources=Array.isArray(item.sources)?item.sources:[];
+    for(const source of sources){
+      try{
+        const url=new URL(source);
+        if(url.protocol!=='https:'||url.username||url.password)continue;
+        const link=make('a',url.hostname);link.href=url.href;link.rel='noreferrer';
+        const line=make('dd','');line.append(link);fields.append(make('dt','来源'),line);
+      }catch{}
+    }
+    if(fields.childElementCount)article.append(fields);
+    return article;
+  }
+  function dailyCard(item){
+    const article=make('article','');
+    const names={chat:'聊天经历',desktop:'Codex 经历',tool_result:'能力结果',exploration:'探索经历',owner_correction:'主人从面板提交的更正'};
+    article.append(make('h2',names[item.type]||'日常经历'),make('p',item.summary||'摘要暂无'));
+    const meta=[item.occurred_at?date(item.occurred_at):'',item.revision?'版本 '+item.revision:'',item.source_id?'来源 '+item.source_id:''];
+    const note=make('p',meta.filter(Boolean).join(' · '));note.className='meta';article.append(note);
+    if(item.supersedes){
+      const history=make('p',`这条更正替代了版本 ${item.supersedes.revision} · 原来源 ${item.supersedes.source_id}`);
+      history.className='meta';article.append(history);
+    }
+    if(item.correctable){
+      const details=make('details',''), form=make('form',''), label=make('label','新摘要 ');
+      const input=make('textarea',''), save=make('button','保存更正');
+      input.required=true;input.maxLength=500;label.append(input);
+      form.append(label,save);details.append(make('summary','更正这条经历'),form);article.append(details);
+      form.addEventListener('submit',async event=>{
+        event.preventDefault();save.disabled=true;
+        const status=el('correction-status');
+        try{
+          const response=await fetch('/api/experience-correction',{method:'POST',
+            headers:{Authorization:'Bearer '+token,'X-CSRF-Token':token,'Content-Type':'application/json'},
+            body:JSON.stringify({scope:item.scope,source_id:item.source_id,revision:item.revision,summary:input.value.trim()})});
+          if(response.status===409){await load(false);throw new Error('记录版本已变化，请重新查看后再更正。');}
+          if(!response.ok)throw new Error('更正未保存，请检查来源或重新打开面板。');
+          const result=await response.json();
+          el('query').value='';
+          await load(false);
+          status.textContent='已保存更正 · 版本 '+result.revision+' · 来源 '+result.source_id;
+        }catch(error){status.textContent=error.message;}
+        finally{save.disabled=false;}
+      });
+    }
+    return article;
+  }
+  function showSettlements(data, daily){
+    const container=el('settlements'), counts=data.settlement_reasons;
+    container.hidden=!daily||!counts;
+    if(container.hidden)return;
+    const labels={retained:'已留存',no_durable_value:'未形成长期记忆',unreadable_material:'材料无法读清',
+      unclear_attribution:'归属不清',not_retained_unspecified:'未留存，原因未细分',
+      historical_reason_unavailable:'旧记录原因未知',other:'其他结算'};
+    const pieces=Object.keys(labels).filter(key=>counts[key]>0).map(key=>labels[key]+' '+counts[key]+' 条');
+    container.textContent=pieces.length?'本范围的整理结果 · '+pieces.join(' · '):'';
+    container.hidden=!container.textContent;
+  }
+  async function load(append){
+    const request=++revision;
+    el('more').hidden=true;
+    if(!append){cursor=null;el('entries').replaceChildren();}
+    el('status').textContent='正在读取经历。';
+    const params=new URLSearchParams(),query=el('query').value.trim(),daily=el('view').value==='daily';
+    if(daily)params.set('view','daily');
+    if(query)params.set('q',query);
+    if(cursor)params.set('cursor',cursor);
+    try{
+      const response=await fetch('/api/experiences?'+params,{headers:{Authorization:'Bearer '+token,'X-CSRF-Token':token}});
+      if(response.status===403)throw new Error('请从奈的成长路线插件重新打开人物页。');
+      if(!response.ok)throw new Error('暂时无法读取经历。');
+      const data=await response.json();
+      if(request!==revision)return;
+      if(!Array.isArray(data.items))throw new Error('经历记录格式有误。');
+      if(data.views?.includes('daily'))el('view').hidden=el('view-label').hidden=false;
+      el('entries').append(...data.items.map(daily?dailyCard:card));
+      showSettlements(data,daily);
+      el('status').textContent=data.coverage?.partial
+        ?'当前只覆盖部分档案，搜索和分页限于已读取范围。'
+        :data.items.length?'':data.next_cursor?'本页未找到匹配的经历，还可以继续查。':'没有找到相关经历。';
+      cursor=data.next_cursor||null;
+      el('more').hidden=!cursor;
+    }catch(error){if(request===revision)el('status').textContent=error.message;}
+  }
+  el('search').addEventListener('submit',event=>{event.preventDefault();void load(false);});
+  el('view').addEventListener('change',()=>void load(false));
+  el('more').addEventListener('click',()=>void load(true));
+  void load(false);
+})();
+</script>
+</body>
+</html>

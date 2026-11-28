@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>打开奈的后台</title>
+<style>body{margin:0;padding:24px;min-height:90vh;display:grid;place-items:center;background:#f5f6f0;color:#24352c;font:16px/1.6 'Microsoft YaHei',sans-serif}main{width:min(100%,410px);background:#fff;padding:24px;border-radius:16px;box-sizing:border-box;border:1px solid #dbe4db}h1{margin:0;font-size:23px}p{margin:10px 0}input,button{font:inherit;border-radius:8px;box-sizing:border-box;min-height:40px;padding:6px 10px}input{width:100%;border:1px solid #82968a}button{margin-top:12px;background:#305841;color:white;border:0}#status{color:#8b3426}</style></head>
+<body><main><h1>奈的 Web 管理后台</h1><p>输入管理密码登录。Windows「奈 Web 管理」快捷方式仍可直接打开。</p>
+<form id="login"><label for="code">管理密码</label><input id="code" autocomplete="current-password" type="password" required maxlength="128"><button>进入后台</button></form><p id="status" role="status"></p></main>
+<script>
+const form=document.getElementById('login'), code=document.getElementById('code'), status=document.getElementById('status');
+const keys='gptniang-panel-token:1.1.9:'+location.origin;
+async function enter(value, pairing=false){
+  if(!value || (pairing && !/^[A-Za-z0-9_-]{32,128}$/.test(value)))return;
+  form.querySelector('button').disabled=true;
+  try{
+    const r=await fetch('/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pairing ? {code:value} : {password:value})});
+    if(!r.ok)throw new Error(r.status===429 ? '尝试过多，请一分钟后再试。' : pairing ? '快捷登录已过期，请输入管理密码。' : '密码不正确，请重试。');
+    const data=await r.json();
+    if(!/^[A-Za-z0-9_-]{32,128}$/.test(data.token||''))throw new Error('未取得本机授权。');
+    sessionStorage.setItem(keys,data.token);
+    location.replace('/');
+  }catch(e){status.textContent=e.message;form.querySelector('button').disabled=false;}
+}
+function usePairingLink(){
+  const supplied=location.hash.slice(1);
+  if(supplied){history.replaceState(null,'','/login');void enter(supplied, true);}
+}
+window.addEventListener('hashchange',usePairingLink);
+usePairingLink();
+form.addEventListener('submit',e=>{e.preventDefault();void enter(code.value);code.value='';});
+</script></body></html>

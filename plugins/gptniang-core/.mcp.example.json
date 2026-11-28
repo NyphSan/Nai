@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "gptniang_core": {
+      "command": "python",
+      "args": [
+        "-X",
+        "utf8",
+        "-B",
+        "server.py",
+        "--project-root",
+        "C:/dev/Nai",
+        "--profile-root",
+        "C:/dev/Nai/local/profile",
+        "--surface",
+        "owner"
+      ],
+      "cwd": "./"
+    }
+  }
+}

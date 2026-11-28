@@ -1,0 +1,8 @@
+{
+  "note": "仅为配置领域说明，不是运行器直接读取的配置文件",
+  "project_root": "C:/dev/Nai",
+  "profile_root": "C:/dev/Nai/local/profile",
+  "channel_admission": {"private": [], "groups": []},
+  "capabilities": {"drawing": false, "bilibili": false},
+  "web": {"host": "127.0.0.1", "port": 17859}
+}

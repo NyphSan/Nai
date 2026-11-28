@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>奈 · 个人首页</title>
+  <link rel="stylesheet" href="/companion/styles.css">
+  <link rel="stylesheet" href="/companion/question.css">
+  <link rel="stylesheet" href="/companion/wake.css">
+</head>
+<body data-layout="b" data-theme="cloud">
+  <div class="scene" aria-hidden="true">
+    <div class="bg"></div><div class="tint"></div><div class="dots"></div>
+    <div class="halo"></div><div class="particles" id="particles"></div>
+  </div>
+
+  <header class="topbar">
+    <a class="brandmark" href="/" aria-label="奈的个人首页">
+      <span class="seal" aria-hidden="true">奈</span>
+      <span><b>NAI</b><small>COMPANION</small></span>
+    </a>
+    <span class="status" aria-live="polite"><i aria-hidden="true"></i><span id="serviceStatus">正在读取状态</span></span>
+    <span class="sp"></span>
+    <span class="pick-label" id="theme-label">BACKGROUND</span>
+    <div class="theme-pick" id="themePick" role="group" aria-labelledby="theme-label">
+      <button type="button" data-theme="cloud" aria-label="云海背景" aria-pressed="true"></button>
+      <button type="button" data-theme="night" aria-label="夜色背景" aria-pressed="false"></button>
+      <button type="button" data-theme="dawn" aria-label="晨光背景" aria-pressed="false"></button>
+      <button type="button" data-theme="stardust" aria-label="星尘背景" aria-pressed="false"></button>
+    </div>
+    <a class="nav-link" id="home-config-link" href="/config?page=overview">配置</a>
+  </header>
+
+  <main class="layout-b">
+    <div class="stage">
+      <aside class="edge">
+        <section class="infocard bracket" aria-labelledby="status-heading">
+          <span class="pnum">01</span>
+          <h1 class="cap" id="status-heading">现在在干嘛</h1>
+          <div class="rule"></div>
+          <div class="st-row"><span class="k"><i class="sm unknown" id="brainIndicator" aria-hidden="true"></i>脑</span><span class="v" id="brainStatus">正在读取</span></div>
+          <div class="st-row"><span class="k"><i class="sm unknown" id="channelIndicator" aria-hidden="true"></i>连接</span><span class="v" id="channelStatus">正在读取</span></div>
+          <div class="st-row"><span class="k"><i class="sm unknown" id="receiptIndicator" aria-hidden="true"></i>回执</span><span class="v" id="receiptStatus">正在读取</span></div>
+          <div class="st-row"><span class="k"><i class="sm unknown" id="moodIndicator" aria-hidden="true"></i>心情</span><span class="v" id="mood">正在读取</span></div>
+          <div class="interest-row">
+            <span class="interest-label"><i class="sm pend" aria-hidden="true"></i><span id="interestLabel">正在关注</span></span>
+            <button class="interest-value" id="focusDetail" type="button" disabled aria-haspopup="dialog"><span id="heroThought">正在读取</span></button>
+            <span class="interest-source" id="heroSource">依据与时间正在读取</span>
+          </div>
+        </section>
+      </aside>
+
+      <section class="slot" id="slot" aria-label="奈的立绘展示区">
+        <div class="frame" aria-hidden="true"></div>
+        <i class="corner tl" aria-hidden="true"></i><i class="corner tr" aria-hidden="true"></i><i class="corner bl" aria-hidden="true"></i><i class="corner br" aria-hidden="true"></i>
+        <div class="ruler" aria-hidden="true"></div><div class="ruler r" aria-hidden="true"></div>
+        <div class="label"><i aria-hidden="true"></i>LIVE2D MOUNT <b id="slotState">占位图</b></div>
+        <div class="mount" id="live2dMount">
+          <button class="placeholder expression-control" id="expressionControl" type="button" aria-label="切换奈的立绘表情" aria-describedby="expressionHint">
+            <img src="/companion/assets/nai-cutout.svg" class="active" data-expr="idle" alt="">
+            <img src="/companion/assets/nai-blink-cut.svg" data-expr="blink" alt="">
+            <img src="/companion/assets/nai-curious-cut.svg" data-expr="curious" alt="">
+          </button>
+        </div>
+        <div class="hero-name">
+          <div class="cn">奈</div>
+          <p class="quote-txt" id="heroCaption">尚未读取可展示的真实关注依据</p>
+          <p class="quote-who" id="heroCaptionSource">没有已核来源时，这里不会补写台词或心情。</p>
+          <a class="hero-detail" href="/config?page=overview">查看详情与纠正</a>
+        </div>
+        <span class="sr-only" id="expressionHint">点击或按回车键切换立绘表情。立绘表情不代表当前心情。</span>
+        <button class="slot-toggle" id="slotToggle" type="button" aria-pressed="false">切换为纯净插槽</button>
+      </section>
+
+      <aside class="edge">
+        <section class="infocard bracket wake-card" aria-labelledby="wake-heading">
+          <span class="pnum">02</span>
+          <h2 class="cap" id="wake-heading">下一次唤醒</h2>
+          <div class="wake-num" id="wakeNext">正在读取</div>
+          <div class="trig" id="wakeStatus"><span>唤醒状态正在读取</span></div>
+          <div class="rule"></div>
+          <p class="wake-note">唤醒只给机会<br>她可以自己选择不说</p>
+          <div class="wake-latest"><span>最近一次投点</span><strong id="wakeLatest">今日记录正在读取</strong></div>
+          <button class="wake-open" id="openWakeDetails" type="button" aria-haspopup="dialog" aria-controls="wakeHistoryDialog">查看今日投骰</button>
+        </section>
+      </aside>
+    </div>
+
+    <div class="bottom">
+      <section class="infocard bracket" aria-labelledby="abilities-heading">
+        <span class="pnum">03</span>
+        <h2 class="cap" id="abilities-heading">有哪些能力</h2>
+        <div class="abil" id="capabilities" aria-live="polite"><p class="empty-state">正在读取各项能力</p></div>
+      </section>
+      <section class="infocard bracket" aria-labelledby="history-heading">
+        <span class="pnum">04</span>
+        <div class="history-head">
+          <h2 class="cap" id="history-heading">经历了什么</h2>
+          <span class="generated-at" id="generatedAt"></span>
+        </div>
+        <div class="history-tabs" role="tablist" aria-label="今天的经历和学习">
+          <button id="historyTab" class="history-tab on" type="button" role="tab" aria-selected="true" aria-controls="activityTimeline" tabindex="0">最近经历</button>
+          <button id="learningTab" class="history-tab" type="button" role="tab" aria-selected="false" aria-controls="learningTimeline" tabindex="-1">今天学到</button>
+        </div>
+        <div class="history-pane tl" id="activityTimeline" role="tabpanel" aria-labelledby="historyTab" aria-live="polite"><p class="empty-state">正在读取真实经历</p></div>
+        <div class="history-pane tl" id="learningTimeline" role="tabpanel" aria-labelledby="learningTab" aria-live="polite" hidden><p class="empty-state">正在读取今天的学习情况</p></div>
+      </section>
+    </div>
+  </main>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <dialog id="questionDetail" aria-labelledby="questionDetailTitle"></dialog>
+  <dialog id="wakeHistoryDialog" aria-labelledby="wakeDialogTitle"></dialog>
+  <script src="/companion/app.js" defer></script>
+  <script src="/companion/question.js" defer></script>
+  <script src="/companion/wake.js" defer></script>
+</body>
+</html>
+

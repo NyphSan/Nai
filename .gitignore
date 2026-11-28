@@ -1,0 +1,25 @@
+# Local identity, state and secrets
+.env
+.env.*
+!.env.example
+.mcp.json
+**/.mcp.json
+local/
+runtime-data/
+outputs/
+**/__pycache__/
+*.py[cod]
+node_modules/
+.venv/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.jsonl
+*.zip
+*.exe
+**/descriptor.json
+**/password.json
+**/*-private.json
+**/worker.lock
+**/owner.lock
