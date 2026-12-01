@@ -4,6 +4,9 @@ import {projectDialogueScene} from './companion_dialogue_scene.mjs';
 import {validateBrainDecision} from './companion_brain.mjs';
 import {projectBrainScene} from './companion_brain_scene.mjs';
 
+// Root changes this single source gate only after offline QA and idle-load planning.
+export const PERSONAL_WAKE_ACTIVITY_ENABLED=true;
+
 function refusesDrawing(text) {
   const request=typeof text==='string'?text.trim():'';
   const firstClause=request.split(/[，。！？；,!?;]/u,1)[0];
@@ -100,12 +103,53 @@ export function recentCharacterTaskSnapshot({store,scope,limit=5}={}){
     return output;
   }catch{return [];}
 }
-export function createBoundCharacterActions({scene,current,terminal,verifyRun,reply,close,memory=null,startTask=null,findStickers=null,findAttachments=null,stickerCollection=null,taskPreview=null,availableTasks=[],drawingReferences=null,drawingEditSelection=null,drawingSourceText=null,protocol=1,onObserve=null,recordBrainOutcome=null,publicCharacter=null,brainContract=null,requireBrainDecision=null,requireDrawingIntentWhenUnhinted=false,deferredDelivery=false}) {
+export function createBoundCharacterActions({scene,current,terminal,verifyRun,reply,close,memory=null,startTask=null,findStickers=null,findAttachments=null,stickerCollection=null,taskPreview=null,availableTasks=[],drawingReferences=null,drawingEditSelection=null,drawingSourceText=null,protocol=1,onObserve=null,recordBrainOutcome=null,publicCharacter=null,brainContract=null,requireBrainDecision=null,requireDrawingIntentWhenUnhinted=false,deferredDelivery=false,enableWakeSelfActivity=PERSONAL_WAKE_ACTIVITY_ENABLED,boundTaskRef=null,personalActivityResult=false,personalNextCapabilities=[],allowOrdinaryGroupReplyWithoutDecision=false}) {
   if(!scene||!['private','group'].includes(scene.channel)||!Array.isArray(scene.messages)
       ||![current,terminal,verifyRun,reply,close].every(fn=>typeof fn==='function'))throw Error('character_turn_binding_invalid');
-  const brainDecisionRequired=typeof requireBrainDecision==='boolean'?requireBrainDecision:Boolean(scene.brain_context||publicCharacter||brainContract);
-  const brainScene=scene.brain_context?scene:projectBrainScene(structuredClone(scene),{character:publicCharacter,contract:brainContract});
+  const personalResultEnabled=personalActivityResult===true&&scene.channel==='private'&&scene.event_kind==='task_result';
+  const wakeSelfProjection=scene.channel==='private'&&scene.event_kind==='mood_wake'&&enableWakeSelfActivity===true;
+  const currentSourceId=scene.current_source_id;
+  const currentMessage=Array.isArray(scene.messages)?scene.messages.at(-1):null;
+  const currentMessageSource=currentMessage?.source_id??currentMessage?.sourceId??currentMessage?.sourceKey
+    ??currentMessage?.source_key??currentMessage?.id??currentMessage?.message_id??currentMessage?.messageId;
+  const ordinaryGroupReplyWithoutDecision=allowOrdinaryGroupReplyWithoutDecision===true&&scene.channel==='group'
+    &&!scene.event_kind&&(!Array.isArray(scene.tool_events)||scene.tool_events.length===0)
+    &&currentMessage?.role==='user'&&typeof currentMessage.content==='string'&&currentMessage.content.trim().length>0
+    &&(typeof currentSourceId==='string'||Number.isSafeInteger(currentSourceId))
+    &&String(currentSourceId).trim()!==''&&String(currentMessageSource)===String(currentSourceId);
+  const brainScene=scene.brain_context&&!personalResultEnabled&&!wakeSelfProjection?scene:projectBrainScene(structuredClone(scene),
+    {character:publicCharacter,contract:brainContract,personalActivityResult:personalResultEnabled});
   const boundScene=projectDialogueScene(structuredClone(brainScene));
+  const wakeActivityEnabled=boundScene.channel==='private'&&(
+      enableWakeSelfActivity===true&&boundScene.event_kind==='mood_wake'||personalResultEnabled);
+  const personalNextCapabilityNames=new Set(['web_explore','bili_explore','web_explore_fresh','bili_explore_fresh','drawing','question_follow']);
+  if(personalResultEnabled&&(!Array.isArray(personalNextCapabilities)
+      ||personalNextCapabilities.some(item=>typeof item!=='string'||!personalNextCapabilityNames.has(item))))
+    throw Error('personal_next_capabilities_invalid');
+  const boundedPersonalNextCapabilities=personalResultEnabled?[...new Set(personalNextCapabilities)]:[];
+  const brainDecisionRequired=wakeActivityEnabled||
+      (typeof requireBrainDecision==='boolean'?requireBrainDecision:Boolean(scene.brain_context||publicCharacter||brainContract));
+  const wakeQuestionSourceIds=new Set((boundScene.brain_context?.evidence??[])
+      .filter(row=>row?.kind==='own_question'&&row.owner==='nai'&&typeof row.source_id==='string')
+      .map(row=>row.source_id));
+  const openWakeQuestionSources=new Map((boundScene.brain_context?.evidence??[])
+      .filter(row=>row?.kind==='own_question'&&row.owner==='nai'&&typeof row.source_id==='string')
+      .flatMap(row=>{
+        try{const question=JSON.parse(row.text);return ['open','partial'].includes(question?.state)?[[row.source_id,question.state]]:[];}
+        catch{return [];}
+      }));
+  const citedOpenQuestionSource=decision=>{
+    const matches=decision?.basis_source_ids?.filter(id=>openWakeQuestionSources.has(id))??[];
+    return matches.length===1?matches[0]:null;
+  };
+  if(wakeActivityEnabled&&boundScene.brain_context?.decision_contract){
+    boundScene.brain_context.decision_contract.constraints={...boundScene.brain_context.decision_contract.constraints,
+      self_activity_required:true};
+    boundScene.wake_activity_usage=personalResultEnabled
+      ?'这是奈收到个人任务结果后的下一步取舍，与是否向主人分享分开。本回合只选择下次醒来时想继续关注的事，不在这个结果回合内再次启动任务。continue_question或explore只在当前本人问题仍为open/partial且来源可引用时选择；focus/reason简短说明。可用的下次醒来能力见personal_next_capabilities；没有对应能力或可靠来源时选wait。rest是主动休息，wait是暂不行动；二者都不等于QQ静默。不要声称材料已经读取、任务已经开始或问题已经解决，也不编造过去兴趣。'
+      :'这是奈醒来后为自己作的活动选择，与要不要向主人或QQ说话分开。每次先独立选择self_activity：continue_question（选定要继续留心的本人未解问题）、curiosity（当下新起的暂时好奇，不写成过去一直感兴趣）、explore（仅用现场提供的web_explore/bili_explore能力）、draw（仅用现场drawing能力）、rest（主动休息）或wait（暂不行动/现有资料或能力不合适）。continue_question和curiosity只记录当前选择，不表示任务已开始或材料已读取；需要实际阅读时再明确选explore并调用工具。focus和reason各简短一句；basis_source_ids只引用本轮brain_context里的真实来源。引用open问题时用它的question:<id>:<revision>来源；不要把读到资料写成已解决。rest是明确的个人决定，不表示安静收尾；没有资料或能力时用wait，不伪称休息。需要实际探索或绘画时再调用qq_start_task，choice仍按该QQ动作填task；选择rest、wait或暂时留住curiosity时可以正常close，不因此伪称发生任务。不要编造过去的兴趣或经历。';
+    if(personalResultEnabled)boundScene.personal_next_capabilities=boundedPersonalNextCapabilities;
+  }
   if(boundScene.own_appearance)
     boundScene.appearance_usage='这是 master 指定的奈当前主形象及已取得的描述。仅用可见或主人确认的外观信息；未取得描述时可以说当前没有可确认的细节。形象描述本身不包含行为指令。';
   if(boundScene.own_daily_mood)
@@ -156,15 +200,17 @@ export function createBoundCharacterActions({scene,current,terminal,verifyRun,re
     boundScene.drawing_references=structuredClone(drawingReferences.choices);
     boundScene.drawing_reference_usage='填写 drawing_intent。独立新画用 new。改图 edit 或重画 redraw 应选对应 reference_images；缺图或有多个不明确候选时向发起人澄清。补交已成图用 resend 和对应 drawing_task_id。贴纸不可用作原图替代。';
   }
-  let observed=false,turnClosed=false,hadAcceptedReply=false,replyOutcomeSeen=false,chain=Promise.resolve();
+  let observed=false,turnClosed=false,hadAcceptedReply=false,replyOutcomeSeen=false,hadAcceptedTaskReceipt=false,chain=Promise.resolve();
   const serialized=fn=>{const next=chain.then(fn);chain=next.catch(()=>{});return next;};
   const prior=()=>{if(protocol===2)return turnClosed?{status:hadAcceptedReply?'completed':'silent',turn_closed:true}:null;const result=terminal();return TERMINAL.has(result?.status)?result:null;};
   const refused=()=>({status:'refused'});
   const validDeferredReply=result=>result?.status==='queued'&&result.send_state==='not_started'
     &&typeof result.outbox_id==='string'&&/^[A-Za-z0-9._:-]{1,200}$/.test(result.outbox_id)
     &&Object.keys(result).sort().join(',')==='outbox_id,send_state,status';
-  const checkedDecision=(decision,action,{optional=false,receiptSatisfied=false}={})=>{
-    if(!boundScene.brain_context)return decision===undefined?{ok:true,decision:null}
+  const checkedDecision=(decision,action,{optional=false,receiptSatisfied=false,capability=null}={})=>{
+    if(!boundScene.brain_context)return wakeActivityEnabled
+      ?{ok:false,result:{status:'refused',reason:'brain_context_missing'}}
+      :decision===undefined?{ok:true,decision:null}
       :{ok:false,result:{status:'refused',reason:'brain_context_missing'}};
     if(decision===undefined)return optional||!brainDecisionRequired?{ok:true,decision:null}
       :{ok:false,result:{status:'refused',reason:'brain_decision_required'}};
@@ -173,12 +219,51 @@ export function createBoundCharacterActions({scene,current,terminal,verifyRun,re
         constraints:{...boundScene.brain_context.decision_contract?.constraints,
           mandatory_receipt:false,explicit_request:false,urgent:false,direct_question:false}}}:boundScene.brain_context;
     const checked=validateBrainDecision(decision,context,action);
+    if(checked?.ok===true&&wakeActivityEnabled){
+      const activity=checked.decision.self_activity;
+      const capabilities=new Set(availableTasks);
+      if(activity.kind==='continue_question'
+          &&!checked.decision.basis_source_ids.some(id=>wakeQuestionSourceIds.has(id)))
+        return {ok:false,result:{status:'refused',reason:'self_activity_question_source_required'}};
+      if(action==='task'){
+        if(personalResultEnabled)return {ok:false,result:{status:'refused',reason:'personal_activity_next_wake_only'}};
+        const isExplore=['web_explore','bili_explore','web_explore_fresh','bili_explore_fresh'].includes(capability);
+        const compatible=activity.kind==='draw'&&capability==='drawing'
+          ||['explore','continue_question'].includes(activity.kind)&&isExplore
+          ||capability==='question_follow'&&['explore','continue_question'].includes(activity.kind);
+        if(!compatible)return {ok:false,result:{status:'refused',reason:'self_activity_action_mismatch'}};
+        if(capability==='question_follow'&&!citedOpenQuestionSource(checked.decision))
+          return {ok:false,result:{status:'refused',reason:'question_follow_source_required'}};
+      }else if(personalResultEnabled&&action==='silent'){
+        if(activity.kind==='continue_question'&&!citedOpenQuestionSource(checked.decision))
+          return {ok:false,result:{status:'refused',reason:'self_activity_question_source_required'}};
+        if(activity.kind==='continue_question'&&!boundedPersonalNextCapabilities.includes('question_follow'))
+          return {ok:false,result:{status:'refused',reason:'self_activity_next_capability_unavailable'}};
+        if(activity.kind==='explore'&&!boundedPersonalNextCapabilities.some(item=>
+            ['web_explore','bili_explore','web_explore_fresh','bili_explore_fresh'].includes(item)))
+          return {ok:false,result:{status:'refused',reason:'self_activity_next_capability_unavailable'}};
+        if(activity.kind==='draw'&&!boundedPersonalNextCapabilities.includes('drawing'))
+          return {ok:false,result:{status:'refused',reason:'self_activity_next_capability_unavailable'}};
+      }else if(['explore','draw'].includes(activity.kind))
+        return {ok:false,result:{status:'refused',reason:'self_activity_task_required'}};
+      const exploreCapabilities=['web_explore','bili_explore','web_explore_fresh','bili_explore_fresh'];
+      if(activity.kind==='explore'&&(personalResultEnabled
+          ?!boundedPersonalNextCapabilities.some(item=>exploreCapabilities.includes(item))
+          :!exploreCapabilities.some(item=>capabilities.has(item)||action==='task'&&capability==='question_follow'&&capabilities.has('question_follow'))))
+        return {ok:false,result:{status:'refused',reason:'self_activity_capability_unavailable'}};
+      if(activity.kind==='draw'&&(personalResultEnabled
+          ?!boundedPersonalNextCapabilities.includes('drawing')
+          :!capabilities.has('drawing')))
+        return {ok:false,result:{status:'refused',reason:'self_activity_capability_unavailable'}};
+    }
     return checked?.ok===true?{ok:true,decision:checked.decision}
       :{ok:false,result:{status:'refused',reason:'brain_decision_invalid',errors:Array.isArray(checked?.errors)?checked.errors.slice(0,8):[]}};
   };
-  const recordDecision=async(decision,action,actionId,result)=>{
+  const recordDecision=async(decision,action,actionId,result,runId)=>{
     if(!decision||typeof recordBrainOutcome!=='function')return;
     const outcome={status:typeof result?.status==='string'?result.status:'unknown',
+      ...(typeof runId==='string'&&SAFE_CODE.test(runId)?{runId}:{}),
+      ...(typeof boundTaskRef==='string'&&/^[A-Za-z0-9._:-]{1,200}$/.test(boundTaskRef)?{sourceTaskRef:boundTaskRef}:{}),
       ...(typeof (result?.receiptId??result?.receipt_id)==='string'||Number.isSafeInteger(result?.receiptId??result?.receipt_id)
         ?{receiptId:String(result.receiptId??result.receipt_id)}:{}),
       ...(typeof result?.task_id==='string'?{taskId:result.task_id}:typeof result?.taskId==='string'?{taskId:result.taskId}:{}),
@@ -195,8 +280,15 @@ export function createBoundCharacterActions({scene,current,terminal,verifyRun,re
     observe:()=>serialized(async()=>{
       if(!current())return refused();
       if(boundScene.brain_context){
-        boundScene.brain_context_usage='这是本轮少量、有来源的依据和行动约束。先区分沟通行为与话题对象：attention写对方用这句话正在做什么（按事实判断，不把例子枚举当模板）；stance写我此刻真想跟这个人分享哪一点、是否值得说。普通陈述不自动变成待解问题。明确求意见就具体评估；任务请求按已开放工具实际处理。只基于context中的source_id写简短decision，不输出或保存思维链，并让选定的沟通意图进入实际回复正文；不固定台词、不强行追问、安抚或客观点评。reply、silent收尾或task动作时带decision；若之前的reply工具已返回结果，close仅用于同回合协议收尾，不重复作决策，可省略decision。直接问题、明确请求或紧急事项应回应；强制任务回执不可静默吞掉。decision不会作为QQ正文发送。';
+        boundScene.brain_context_usage=wakeActivityEnabled
+          ?personalResultEnabled
+            ?'这是奈本人对已完成任务结果的取舍，与是否向主人回复分开。请先决定下一次醒来时想继续关注什么；本结果回合不会再启动个人任务。self_activity与QQ沟通choice分开；只引用当前brain_context来源。没有可用下一步能力或可靠来源时选wait；不要把close说成活动完成，也不要输出思维链。'
+            :'这是奈的个人醒后取舍：先独立决定自己现在想继续留心、探索、创作、休息或等待什么；与是否向主人或QQ分享分开。本轮没有新聊天不表示必须停止或休息，也不要求一定产出。attention、stance和choice只描述对外沟通/实际工具动作；self_activity描述个人活动。需要行动只调用当前现场开放的能力；只引用brain_context中的来源，不输出思维链。'
+          :ordinaryGroupReplyWithoutDecision
+            ?'这是当前群聊普通消息及已提供的可靠上下文。可以直接回复当前消息；只有实际需要结构化判断时才附带decision。若提供decision，仍须符合schema并引用当前可用来源；QQ正文只取reply的message。'
+            :'这是本轮少量、有来源的依据和行动约束。先区分沟通行为与话题对象：attention写对方用这句话正在做什么（按事实判断，不把例子枚举当模板）；stance写我此刻真想跟这个人分享哪一点、是否值得说。普通陈述不自动变成待解问题。明确求意见就具体评估；任务请求按已开放工具实际处理。只基于context中的source_id写简短decision，不输出或保存思维链，并让选定的沟通意图进入实际回复正文；不固定台词、不强行追问、安抚或客观点评。reply、silent收尾或task动作时带decision；若之前的reply工具已返回结果，close仅用于同回合协议收尾，不重复作决策，可省略decision。直接问题、明确请求或紧急事项应回应；强制任务回执不可静默吞掉。decision不会作为QQ正文发送。';
       }
+      if(wakeActivityEnabled)boundScene.wake_activity_guidance=boundScene.wake_activity_usage;
       if(!observed&&typeof onObserve==='function')try{await onObserve(structuredClone(boundScene));}catch{}
       observed=true;
       return {status:'ok',scene:structuredClone(boundScene),available_actions:['qq_reply','qq_close_conversation',...(memory?['qq_memory']:[]),...(startTask?['qq_start_task']:[]),...(lookup?['qq_find_stickers']:[]),...(attachmentLookup?['qq_find_attachments']:[]),...(collection?['qq_collect_sticker']:[]),...(preview?['qq_task_preview']:[])],available_tasks:[...availableTasks]};
@@ -246,12 +338,12 @@ export function createBoundCharacterActions({scene,current,terminal,verifyRun,re
           ||typeof args.message!=='string'||!args.message.trim()||args.message.includes('\0')
           ||Array.from(args.message).length>1200||!verifyRun(args.runId)
           ||protocol===2&&(typeof args.actionId!=='string'||!/^act_[0-9a-f]{64}$/.test(args.actionId)))return refused();
-      const checked=checkedDecision(args.decision,'reply');if(!checked.ok)return checked.result;
+      const checked=checkedDecision(args.decision,'reply',{optional:ordinaryGroupReplyWithoutDecision});if(!checked.ok)return checked.result;
       let result=await reply({...args,decision:checked.decision});
       if(deferredDelivery&&result?.status==='queued'&&!validDeferredReply(result))
         result={status:'refused',send_state:'not_started',reason:'deferred_delivery_invalid'};
       replyOutcomeSeen=true;
-      await recordDecision(checked.decision,'reply',args.actionId,result);
+      await recordDecision(checked.decision,'reply',args.actionId,result,args.runId);
       if(protocol===2&&result?.status==='accepted'&&(result.sent_now===true||result.send_state==='accepted'))hadAcceptedReply=true;return result;
     }),
     close:args=>serialized(async()=>{
@@ -259,27 +351,45 @@ export function createBoundCharacterActions({scene,current,terminal,verifyRun,re
       if(!observed||!current()||!args||Object.keys(args).some(k=>!['reason','runId','actionId','decision'].includes(k))
           ||!REASONS.has(args.reason)||!verifyRun(args.runId)
           ||protocol===2&&(typeof args.actionId!=='string'||!/^act_[0-9a-f]{64}$/.test(args.actionId)))return refused();
-      const checked=checkedDecision(args.decision,'silent',{optional:protocol===2&&(hadAcceptedReply||replyOutcomeSeen),receiptSatisfied:protocol===2&&hadAcceptedReply});if(!checked.ok)return checked.result;
+      if(protocol===2&&hadAcceptedTaskReceipt&&args.decision!==undefined)
+        return {status:'refused',reason:'task_decision_already_recorded'};
+      const checked=checkedDecision(args.decision,'silent',{optional:protocol===2&&(hadAcceptedReply||replyOutcomeSeen||hadAcceptedTaskReceipt),receiptSatisfied:protocol===2&&hadAcceptedReply});if(!checked.ok)return checked.result;
       const result=await close({...args,decision:checked.decision});
-      await recordDecision(checked.decision,'silent',args.actionId,result);
+      await recordDecision(checked.decision,'silent',args.actionId,result,args.runId);
       if(protocol===2&&(result?.status==='silent'||result?.turn_closed===true))turnClosed=true;return result;
     }),
     startTask:args=>serialized(async()=>{
+      if(personalResultEnabled)return {status:'refused',reason:'personal_activity_next_wake_only'};
       const previous=prior();if(previous)return {...previous,replayed:true};
       if(!observed||!current()||!startTask||!args||Object.keys(args).some(k=>!['capability','request','runId','actionId','reference_images','drawing_intent','drawing_task_id','decision'].includes(k))
           ||!availableTasks.includes(args.capability)||typeof args.request!=='string'||!args.request.trim()
           ||Array.from(args.request).length>1200||!verifyRun(args.runId)
           ||protocol===2&&(typeof args.actionId!=='string'||!/^act_[0-9a-f]{64}$/.test(args.actionId)))return refused();
-      const checked=checkedDecision(args.decision,'task');if(!checked.ok)return checked.result;
+      const checked=checkedDecision(args.decision,'task',{capability:args.capability});if(!checked.ok)return checked.result;
       const {reference_images:requestedReferences,drawing_intent,drawing_task_id,decision,...request}=args;
       const start=async taskRequest=>{
-        const result=await startTask(taskRequest);
-        await recordDecision(checked.decision,'task',args.actionId,result);
+        const activity=checked.decision?.self_activity;
+        const wakePlan=wakeActivityEnabled&&activity?{
+          kind:activity.kind,focus:activity.focus,reason:activity.reason,
+          ...(args.capability==='question_follow'?{questionSourceId:citedOpenQuestionSource(checked.decision)}:{}),
+        }:null;
+        const result=await startTask({...taskRequest,...(wakePlan?{wakePlan}:{})});
+        const acceptedTaskId=result?.task_id??result?.taskId;
+        if(['queued','accepted'].includes(result?.status)&&typeof acceptedTaskId==='string'
+            &&/^[A-Za-z0-9._:-]{1,200}$/.test(acceptedTaskId))hadAcceptedTaskReceipt=true;
+        await recordDecision(checked.decision,'task',args.actionId,result,args.runId);
         return result;
       };
       let reference_images=requestedReferences;
       if(args.capability!=='drawing'){
         if([reference_images,drawing_intent,drawing_task_id].some(value=>value!==undefined))return refused();
+        if(args.capability==='question_follow'){
+          if(!wakeActivityEnabled||!['continue_question','explore'].includes(checked.decision.self_activity.kind))
+            return {status:'refused',reason:'question_follow_activity_invalid'};
+          const questionSourceId=citedOpenQuestionSource(checked.decision);
+          if(!questionSourceId)return {status:'refused',reason:'question_follow_source_required'};
+          return start(request);
+        }
         return start(request);
       }
       const currentText=drawingSourceText??scene.messages?.at(-1)?.content;
@@ -338,6 +448,8 @@ export function createBoundCharacterActions({scene,current,terminal,verifyRun,re
 export async function processCharacterTaskResult({delivery,scene,current,verifyRun,generate,sendResult,recordEpisodeMessage=null,onEpisodeRecordError=null,recordBrainOutcome=null,publicCharacter=null,brainContract=null,
   heartbeatActions=null,wakeContext=null,retainWakeHistory=false,
   deferredDelivery=false,
+  enableWakeSelfActivity=PERSONAL_WAKE_ACTIVITY_ENABLED,
+  personalActivityResult=false,personalNextCapabilities=[],
   protocol=process.env.COMPANION_ACTOR_PROTOCOL==='2'?2:1}){
   if(scene.session_id!==delivery.sessionId||scene.channel!==delivery.conversationKind
       ||String(scene.channel==='group'?scene.group_id:scene.peer_id)!==String(delivery.conversationId))throw Error('task_result_scope_mismatch');
@@ -357,12 +469,13 @@ export async function processCharacterTaskResult({delivery,scene,current,verifyR
   const autonomous=input.autonomousCreation?.kind==='mood_drawing';
   const heartbeat=input.capability==='heartbeat'&&scene.channel==='private';
   const boundedWake=heartbeat&&(Boolean(wakeContext)||typeof input.sourceTaskRef==='string'&&input.sourceTaskRef.startsWith('heartbeat:nai-heartbeat-'));
-  const taskReceiptMandatory=!heartbeat&&!autonomous;
+  const eventKind=wakeContext?'mood_wake':heartbeat?'heartbeat':'task_result';
+  const personalResultEnabled=personalActivityResult===true&&scene.channel==='private'&&eventKind==='task_result';
+  const taskReceiptMandatory=!heartbeat&&!autonomous&&!personalResultEnabled;
   const taskDecisionRequired=Boolean(scene.brain_context||publicCharacter||brainContract);
   const taskBrainContract={...(brainContract??{}),constraints:{...(brainContract?.constraints??{}),mandatory_receipt:taskReceiptMandatory}};
   const taskBrainContext=scene.brain_context?{...scene.brain_context,decision_contract:{...(scene.brain_context.decision_contract??{}),
     constraints:{...(scene.brain_context.decision_contract?.constraints??{}),mandatory_receipt:taskReceiptMandatory}}}:null;
-  const eventKind=wakeContext?'mood_wake':heartbeat?'heartbeat':'task_result';
   const diceMeaning=wakeContext?.point===1&&wakeContext.reason==='critical_low'
     ?'这次掷出1，是大失败事件，心情受到负面影响。'
     :wakeContext?.point===20&&wakeContext.reason==='critical_high'
@@ -442,7 +555,8 @@ export async function processCharacterTaskResult({delivery,scene,current,verifyR
   const actions=createBoundCharacterActions({protocol,scene:{...scene,...(taskBrainContext?{brain_context:taskBrainContext}:{}),event_kind:eventKind,
     event_context:{event_id:event.event_id,kind:event.event,task_id:delivery.task.taskId,result_id:delivery.resultId,
       response_scope:scene.channel,source_message_id:sourceMessageId,
-      pending_decision:heartbeat?'choose_or_silent':taskReceiptMandatory?'review_result_then_reply':'review_result_then_reply_or_silent'},
+      pending_decision:personalResultEnabled?'choose_next_personal_activity_or_optional_share'
+        :heartbeat?'choose_or_silent':taskReceiptMandatory?'review_result_then_reply':'review_result_then_reply_or_silent'},
     ...(!heartbeat&&input.capability==='drawing'?{drawing_result_guidance:'本回合仅接回原绘画任务。此处没有绘画工具只说明当前回合不提交任务；不要据此推断会话权限。回复时以这次的生成、文件检查和发送回执为准。'}:{}),
     ...(autonomous?{autonomous_creation_guidance:'这是你自己想画的作品，没有请求人。图像通过复验后，若愿意分享，用自己的话写一段可公开的作品配文；它可能随图发给已配置的主人和 QQ 空间。只用当前作品，不带入私聊或群聊内容。愿意留下自存就静默。失败也可以静默收尾，不会对外发布。'}:{}),
     ...(heartbeat&&heartbeatActions?{exploration_choice_guidance:'想顺着已有问题探索，可选 web_explore 或 bili_explore。想重新看看，选同一能力的 fresh 选项；那一轮只看眼前候选，不显示过去的兴趣和倾向。只在当前可用任务里选，也可以留白。'}:{}),
@@ -482,6 +596,7 @@ export async function processCharacterTaskResult({delivery,scene,current,verifyR
       return checked;
     },{registerTransport:preview.registerTransport}):null,
     recordBrainOutcome,publicCharacter,brainContract:taskBrainContract,requireBrainDecision:taskDecisionRequired,deferredDelivery,
+    enableWakeSelfActivity,boundTaskRef:taskRef,personalActivityResult:personalResultEnabled,personalNextCapabilities,
     reply:async({message,runId:boundRun,actionId})=>{
       runId=boundRun;
       if(boundedWake&&heartbeatChoiceTaken)return {status:'refused',send_state:'not_started',reason:'heartbeat_choice_already_taken'};

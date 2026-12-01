@@ -88,7 +88,9 @@ def _structured(prompt: str, schema: dict[str, Any]) -> Any:
         if connection_file.is_symlink() or not connection_file.is_file():
             raise model.SafeFailure("config_unavailable")
         connection = json.loads(connection_file.read_text(encoding="utf-8"))
-        if not isinstance(connection, dict) or connection.get("execution_lifecycle") not in {"shared", "episode"}:
+        if (not isinstance(connection, dict)
+                or connection.get("execution_lifecycle") not in {"shared", "episode", "session24h"}
+                or connection.get("execution_lifecycle") in {"episode", "session24h"} and "thread_id" in connection):
             raise model.SafeFailure("config_invalid")
         try:
             node = Path(connection["node_path"]).resolve(strict=True)

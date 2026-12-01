@@ -59,14 +59,25 @@ def read_dialogue_state(root: str | Path, *, kind: str, conversation_id: str,
         if scope["kind"] != kind or scope["conversationId"] != conversation_id:
             raise ValueError("dialogue_state_scope_mismatch")
         try:
-            from companion_acquired_self import read_acquired_self
-            acquired = read_acquired_self(root, target_scope=scope,
-                authorized_source_scopes=[scope], situation=situation, max_chars=900)
+            from companion_persona_self import read_persona_self
+            acquired = read_persona_self(root, scope, str(situation)[:500], max_chars=900)
             if acquired.get("items"):
                 result["acquired_self"] = acquired
                 result["state"] = "recorded"
+            elif acquired.get("status") not in {"ok", "empty"}:
+                result["acquired_self_status"] = acquired.get("status", "unavailable")
         except (ImportError, OSError, ValueError, TypeError, KeyError):
             result["acquired_self_status"] = "unavailable"
+        try:
+            from companion_purpose_context import read_purpose_context
+            purposes = read_purpose_context(root, scope, limit=3, max_chars=1000)
+            if purposes.get("items"):
+                result["purposes"] = purposes
+                result["state"] = "recorded"
+            elif purposes.get("status") == "unavailable":
+                result["purposes_status"] = "unavailable"
+        except (ImportError, OSError, ValueError, TypeError, KeyError):
+            result["purposes_status"] = "unavailable"
     habits = _public_habits()
     if habits:
         result["expression_habits"] = habits

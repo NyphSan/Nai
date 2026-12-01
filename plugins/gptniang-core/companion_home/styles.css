@@ -263,6 +263,24 @@ body[data-theme="night"] .nav-link.here,body[data-theme="stardust"] .nav-link.he
 .history-pane[hidden]{display:none}
 .history-pane{min-height:94px;padding-top:3px}
 .history-pane .tl{margin-top:5px}
+.self-state-list{max-height:290px;overflow:auto;overscroll-behavior:contain}
+.self-state-entry{min-width:0;padding:8px 0 9px;border-bottom:1px solid var(--line-2);font-size:9px;line-height:1.55;overflow-wrap:anywhere}
+.self-state-entry:last-child{border-bottom:0}
+.self-state-title{display:block;color:var(--accent-2);font-size:10px}
+.self-state-statement{margin:4px 0;color:var(--ink);font-size:10px;font-weight:600}
+.self-state-meta,.self-state-history,.self-state-adoption{margin:3px 0;color:var(--ink-3);font-size:8.5px}
+.self-state-basis{display:grid;gap:3px;margin-top:5px;padding-left:7px;border-left:1px solid var(--line)}
+.self-state-basis strong{color:var(--ink-2);font-size:8.5px}
+.self-state-basis span{color:var(--ink-3);font-size:8px}
+.self-state-warning{color:var(--warn);font-size:9px}
+.self-state-edit{margin-top:5px}
+.self-state-edit summary{color:var(--accent-2);font-size:9px;cursor:pointer}
+.self-state-correction{display:grid;gap:5px;margin-top:5px}
+.self-state-correction label{display:grid;gap:4px;color:var(--ink-2);font-size:8.5px}
+.self-state-correction textarea{width:100%;min-height:54px;resize:vertical;border:1px solid var(--line);border-radius:3px;background:var(--paper);color:var(--ink);font:inherit;font-size:9px;padding:6px}
+.self-state-correction button{justify-self:start;border:1px solid var(--line);border-radius:3px;background:var(--paper);color:var(--accent-2);font:inherit;font-size:9px;padding:5px 9px;cursor:pointer}
+.self-state-correction button:disabled{opacity:.55;cursor:wait}
+.self-state-save-message{color:var(--ink-3);font-size:8.5px}
 .empty-state{font-size:10px;line-height:1.6;color:var(--ink-3);padding:7px 0}
 
 body[data-theme="night"] #focusDetail,body[data-theme="stardust"] #focusDetail,

@@ -35,10 +35,10 @@ def assemble_dialogue_prompt(*, policy, context, context_label, history, history
     selected.reverse()
 
     state_data = {}
-    for key in ("acquired_self", "expression_habits", "mood", "interest", "tendencies"):
+    for key in ("acquired_self", "purposes", "expression_habits", "mood", "interest", "tendencies"):
         if dialogue_state and dialogue_state.get(key):
             candidate = {**state_data, key: dialogue_state[key]}
-            if len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))) <= 1200:
+            if len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))) <= 2200:
                 state_data = candidate
     state_section = ""
     if state_data:

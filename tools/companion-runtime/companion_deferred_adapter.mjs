@@ -4,6 +4,9 @@ import { createCapabilityRegistry } from './companion_capability_registry.mjs';
 
 // Leave room for the native runner's maximum 600s execution and bounded preflight/cleanup.
 const TASK_EXECUTION_LIMIT_MS = 620_000;
+const MOOD_DICE_REF=/^mood-dice:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PERSONAL_OUTBOX_ID=/^[a-f0-9]{64}$/;
+const SAFE_RUN_ID=/^[A-Za-z0-9_.:-]{1,200}$/;
 
 export async function executeTaskWithDeadline(handler,args,timeoutMs=TASK_EXECUTION_LIMIT_MS){
   const controller=new AbortController();
@@ -97,6 +100,22 @@ function artifactIntegrityOutcome(error) {
   };
 }
 
+function isQueuedPersonalOutboxReceipt({task,scope,result,receipt,delivery,store,binding}){
+  const sourceTaskRef=task?.input?.sourceTaskRef;
+  if(scope?.kind!=='private'||task?.conversationKind!=='private'
+      ||!MOOD_DICE_REF.test(sourceTaskRef??'')||result?.kind==='file'
+      ||receipt?.status!=='queued'||receipt?.send_state!=='not_started'
+      ||!PERSONAL_OUTBOX_ID.test(receipt?.outbox_id??'')
+      ||receipt?.source_task_ref!==`task.${task.taskId}`||receipt?.role_consumed!==true
+      ||receipt?.turn_closed!==true||receipt?.execution!=='completed'
+      ||typeof receipt?.agent_run_id!=='string'||!SAFE_RUN_ID.test(receipt.agent_run_id)
+      ||delivery?.task?.deliverySendStarted!==false)return false;
+  const replies=Array.isArray(receipt.actions)?receipt.actions.filter(action=>action?.kind==='reply'):[];
+  if(replies.length!==1||replies[0].status!=='queued'||replies[0].send_state!=='not_started'
+      ||replies[0].outbox_id!==receipt.outbox_id)return false;
+  try{return store.isUnsentDelivery(task.taskId,binding)===true;}catch{return false;}
+}
+
 export async function consumeReadyDeferred({ store, scope, sendReply, limit = 20, onSettled = null,
   canContinue = () => true, trackLegacySend = false, canDeliver = () => true, eventHooks = null, resumeDelivery = null }) {
   if (!store || typeof store.resumeCandidates !== 'function'
@@ -170,7 +189,13 @@ export async function consumeReadyDeferred({ store, scope, sendReply, limit = 20
           recordSend:(actionId,sendState,receiptId,reason)=>store.recordDeliverySend(task.taskId,{...binding,actionId,sendState,receiptId,reason}),
         }:{}),
       });
-      if (receipt?.role_consumed === true) roleConsumed = true;
+      if(trackSend&&isQueuedPersonalOutboxReceipt({task,scope,result,receipt,delivery,store,binding})){
+        // The role consumed its turn by queuing a durable future send. This is
+        // explicitly not a QQ delivery receipt and must not become UNKNOWN.
+        roleConsumed=true;
+        receipt={...receipt,status:'not_attempted'};
+      }
+      if (!roleConsumed&&receipt?.role_consumed === true) roleConsumed = true;
       else if (receipt?.role_consumed !== false && ['accepted','silent','rejected','refused'].includes(receipt?.status)) roleConsumed = true;
     } catch (error) {
       receipt = { status: canRecover()?'not_attempted':'unknown', errorCode: error?.code || error?.name || 'send_error' };
@@ -217,20 +242,23 @@ export async function consumeReadyDeferred({ store, scope, sendReply, limit = 20
 
 // Both workers supply their existing scope, task handlers and sender. This
 // owns no QQ transport and persists only in the original DeferredTaskStore.
-export function createCharacterTaskRuntime({store,scope,current,capabilities={},registry=null,allowCapability=()=>true,runId,decide,onSettled,onResultReady,resumeDelivery=null,sourceContext=()=>({}),executionTimeoutMs=TASK_EXECUTION_LIMIT_MS}){
+export function createCharacterTaskRuntime({store,scope,current,capabilities={},registry=null,allowCapability=()=>true,runId,decide,onSettled,onResultReady,resumeDelivery=null,sourceContext=()=>({}),executionTimeoutMs=TASK_EXECUTION_LIMIT_MS,ownsTask=()=>true}){
   const capabilityRegistry=registry??createCapabilityRegistry({legacyCapabilities:capabilities});
   if(!capabilityRegistry||typeof capabilityRegistry.resolve!=='function'||typeof capabilityRegistry.dispatch!=='function'
       ||typeof capabilityRegistry.list!=='function')
     throw new DeferredTaskError('capability_registry_invalid');
+  if(typeof ownsTask!=='function')throw new DeferredTaskError('task_owner_predicate_invalid');
+  const taskOwned=task=>{try{return ownsTask(task)===true;}catch{return false;}};
   const running=new Set();let draining=false;
   function publishResult(completed) {
+    if(!taskOwned(completed?.task))return;
     // The task ledger remains the authority. A crash here leaves the pending
     // result discoverable during the next drain without repeating the tool.
     try { onResultReady?.(completed.task); } catch {}
   }
   return {
     get availableTasks(){return [...new Set(capabilityRegistry.list().filter(plugin=>plugin.enabled&&allowCapability(plugin.id)).flatMap(plugin=>plugin.capabilities))];},
-    get busy(){try{return running.size>0||draining||store.resumeCandidates({scope:scope(),limit:50,requireSendEvidence:true}).some(x=>(x.status==='ready'&&x.consumptionState!=='consumed')||(x.result?.kind==='outcome'&&['pending','delivering'].includes(x.consumptionState)));}catch{return running.size>0||draining;}},
+    get busy(){try{return running.size>0||draining||store.resumeCandidates({scope:scope(),limit:50,requireSendEvidence:true}).some(x=>taskOwned(x)&&((x.status==='ready'&&x.consumptionState!=='consumed')||(x.result?.kind==='outcome'&&['pending','delivering'].includes(x.consumptionState))));}catch{return running.size>0||draining;}},
     async start({capability,request,sourceTaskRef,actionId,sourceSenderId=null,sourceMessageId=null,sourceTimestamp=null,
       drawingReferenceInputs,drawingIntent,parentTaskId,autonomousCreation}){
       if(!current())return {status:'refused'};
@@ -317,7 +345,8 @@ export function createCharacterTaskRuntime({store,scope,current,capabilities={},
     },
     async drain(eventHooks=null){
       if(draining||!current())return [];draining=true;
-      try{return await consumeReadyDeferred({store,scope:scope(),sendReply:decide,onSettled,canContinue:current,eventHooks,resumeDelivery});}
+      try{return await consumeReadyDeferred({store,scope:scope(),sendReply:decide,onSettled,canContinue:current,
+        canDeliver:taskOwned,eventHooks,resumeDelivery});}
       finally{draining=false;}
     },
     async finish(){await Promise.allSettled([...running]);},

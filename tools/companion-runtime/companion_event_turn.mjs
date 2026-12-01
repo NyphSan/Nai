@@ -6,7 +6,7 @@ import {createEventFifo} from './companion_event_fifo.mjs';
 
 const PROFILE=path.resolve(import.meta.dirname,'../../outputs/2026-10-27-gpt-companion-roadmap/runtime-data');
 const inProfile=root=>root===PROFILE||['group-routes','private-routes'].some(dir=>path.dirname(root)===path.join(PROFILE,dir));
-export function openEventTurns({root,fixtureRoot,scope,readJob,readTask,current,drainResults,heldMessage,internal,onInternalSettled}){
+export function openEventTurns({root,fixtureRoot,scope,readJob,readTask,current,drainResults,heldMessage,internal,onInternalSettled,ownsTask}){
   if(!inProfile(root)&&!fixtureRoot)return null;
   // Read the common switch at a turn boundary so an unarmed worker can join
   // after every original receiver has loaded this revision.
@@ -28,7 +28,7 @@ export function openEventTurns({root,fixtureRoot,scope,readJob,readTask,current,
   });
   try{
     dispatchOperation('open',()=>db.exec('PRAGMA busy_timeout=5000'));
-    const turns=createEventTurns({db,scope,readJob,readTask,current,drainResults,heldMessage,internal:internal?.(db,profile),onInternalSettled});
+    const turns=createEventTurns({db,scope,readJob,readTask,current,drainResults,heldMessage,internal:internal?.(db,profile),onInternalSettled,ownsTask});
     return {...turns,close:()=>{try{turns.releaseQueued();}finally{db.close();}}};
   }catch(error){db.close();throw error;}
 }
@@ -74,20 +74,27 @@ export function resultEventOutcome(task, final, receipt){
     receiptId:safeRef(final?.task?.receiptId),runId:safeRef(receipt?.agent_run_id)};
 }
 
-export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=>true,drainResults=async()=>{},heldMessage=()=>false,internal=null,onInternalSettled}){
+export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=>true,drainResults=async()=>{},heldMessage=()=>false,internal=null,onInternalSettled,ownsTask=()=>true}){
+  if(typeof ownsTask!=='function')throw new TypeError('ownsTask must be a function');
+  const taskOwned=task=>{try{return ownsTask(task)===true;}catch{return false;}};
   const store=dispatchOperation('open',()=>createEventFifo({db,scope,globalOrder:true}));
   const fifo=Object.fromEntries(Object.entries(store).filter(([,value])=>typeof value==='function')
     .map(([operation,execute])=>[operation,(...args)=>dispatchOperation(operation,()=>execute(...args))]));
   const canResumeMessage=job=>job&&['pending','generating','reply_ready'].includes(job.status)&&!job.attempt_exhausted
     &&!job.actor_actions?.some(action=>action.kind==='reply'&&['accepted','unknown','attempting'].includes(action.status));
-  const canResumeResult=(row,task)=>task?.resultId===row.result_id&&task.consumptionState!=='consumed'
+  const canResumeResult=(row,task)=>taskOwned(task)&&task?.resultId===row.result_id&&task.consumptionState!=='consumed'
     &&(task.status===undefined||task.status==='ready'||task.result?.kind==='outcome'&&['pending','delivering'].includes(task.consumptionState))
     &&(resultEventIdentity(task).eventId===row.event_id||`${resultEventIdentity(task).eventId}:reconcile`===row.event_id);
   // Role turns run on the worker's one existing execution chain. After a
   // restart only the original inbound and deferred ledgers authorize work.
   function recover(){
     fifo.reconcileStarted({resolve:row=>{
-      if(internal?.accepts(row.kind))return {action:'settle',settlement:internal.interrupted(row)};
+      if(internal?.accepts(row.kind)){
+        const settlement=internal.interrupted(row);
+        if(row.kind==='diary_daily'&&['requeue_same_event','defer_when_disabled'].includes(settlement?.diary_recovery))
+          return {action:'requeue',reason:'diary_idempotent_resume'};
+        return {action:'settle',settlement};
+      }
       if(row.kind==='qq_message'){
         const job=readJob(row.source_ref);
         if(heldMessage(row.source_ref)&&canResumeMessage(job))return {action:'requeue',reason:'owner_recovery_pending'};
@@ -96,6 +103,7 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
         return {action:'settle',settlement:messageEventOutcome(job)};
       }
       const task=readTask(row.task_id);
+      if(!taskOwned(task))return {action:'keep'};
       if(canResumeResult(row,task))
         return {action:'requeue',reason:'original_result_ledger_required'};
       const settlement=task?.resultId===row.result_id
@@ -116,6 +124,7 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
         fifo.settle(row.event_id,{...messageEventOutcome(job),allowQueued:true});
       }else{
         const task=readTask(row.task_id);
+        if(!taskOwned(task))continue;
         if(canResumeResult(row,task)){fifo.restoreQueued(row.event_id);continue;}
         const outcome=task?.resultId===row.result_id
           ?resultEventOutcome(task,{executionStatus:task.status,receiptState:task.receiptState,task},null)
@@ -152,6 +161,9 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
     registerInternal();
     const head=fifo.pending().find(row=>row.reconciliation_reason!=='owner_recovery_pending');
     if(head?.state!=='queued'||!internal.accepts(head.kind))return;
+    if(head.kind==='diary_daily'&&internal.interrupted(head)?.diary_recovery==='defer_when_disabled'){
+      fifo.holdQueued(head.event_id);return;
+    }
     const claimed=fifo.claimNext({expectedEventId:head.event_id});
     if(claimed.blocked||!claimed.event)return;
     let outcome;
@@ -167,7 +179,9 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
   function registerInternal(){
     if(!internal||!current())return;
     for(const event of internal.pending()){
-      fifo.enqueue(event);
+      const enrolled=fifo.enqueue(event);
+      if(event.kind==='diary_daily'&&enrolled.event?.state==='queued'
+          &&enrolled.event.reconciliation_reason==='owner_recovery_pending')fifo.restoreQueued(event.eventId);
       internal.published(event);
     }
   }
@@ -194,6 +208,7 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
     return row;
   }
   function admitResult(task){
+    if(!taskOwned(task))return null;
     const event=resultEventIdentity(task);
     if(fifo.trace(event.eventId)?.state==='interrupted'&&task.receiptState==null)event.eventId+=':reconcile';
     const row=fifo.enqueue(event).event;
@@ -204,6 +219,7 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
   function resultHooks(){
     return {
       priority(task){
+        if(!taskOwned(task))return Number.MAX_SAFE_INTEGER;
         const base=resultEventIdentity(task).eventId;
         const row=fifo.trace(base);
         if(row?.state==='queued')return row.seq;
@@ -211,7 +227,9 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
         return recovery?.state==='queued'?recovery.seq:Number.MAX_SAFE_INTEGER;
       },
       async beforeDelivery(task){
+        if(!taskOwned(task))return null;
         const row=admitResult(task);
+        if(!row)return null;
         const event={...resultEventIdentity(task),eventId:row.event_id};
         const pending=()=>fifo.pending().find(row=>row.reconciliation_reason!=='owner_recovery_pending');
         if(internal?.accepts(pending()?.kind))await drainInternal();
@@ -220,6 +238,7 @@ export function createEventTurns({db,scope,readJob,readTask=()=>null,current=()=
         return claimed?{...event,claimToken:claimed.claim_token}:null;
       },
       afterDelivery(event,task,final,receipt){
+        if(!taskOwned(task))return;
         if(final){finish(event,resultEventOutcome(task,final,receipt));return;}
         const currentTask=readTask(task.taskId);
         finish(event,{state:'interrupted',executionState:'requires_reconciliation',

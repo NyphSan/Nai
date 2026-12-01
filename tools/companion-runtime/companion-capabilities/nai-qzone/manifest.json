@@ -1,0 +1,6 @@
+{
+  "id": "nai-qzone",
+  "version": "1",
+  "capabilities": ["qzone-publish"],
+  "entry": "provider.mjs"
+}

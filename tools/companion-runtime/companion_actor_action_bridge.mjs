@@ -10,7 +10,16 @@ const SOURCE_TASK_REF=/^[A-Za-z0-9._:-]{1,200}$/;
 const OUTBOX_ID=/^[A-Za-z0-9._:-]{1,200}$/;
 
 function validBrainDecision(value){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='attention,basis_source_ids,choice,stance,willingness')return false;
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const keys=Object.keys(value).sort().join(','),base='attention,basis_source_ids,choice,stance,willingness';
+  if(keys!==base&&keys!=='attention,basis_source_ids,choice,self_activity,stance,willingness')return false;
+  if(value.self_activity!==undefined){
+    const activity=value.self_activity;
+    if(!activity||typeof activity!=='object'||Array.isArray(activity)||Object.keys(activity).sort().join(',')!=='focus,kind,reason'
+        ||!['continue_question','curiosity','explore','draw','rest','wait'].includes(activity.kind)
+        ||typeof activity.focus!=='string'||!activity.focus.trim()||Array.from(activity.focus).length>160||/[\u0000-\u001f\u007f]/u.test(activity.focus)
+        ||typeof activity.reason!=='string'||!activity.reason.trim()||Array.from(activity.reason).length>160||/[\u0000-\u001f\u007f]/u.test(activity.reason))return false;
+  }
   if(!['attention','stance'].every(key=>typeof value[key]==='string'&&Array.from(value[key]).length<=160&&!/[\u0000-\u001f]/u.test(value[key]))
       ||!['willing','reluctant','unwilling','undecided'].includes(value.willingness)
       ||!['reply','silent','task','continue_learning','stop_learning'].includes(value.choice)

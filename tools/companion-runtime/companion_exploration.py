@@ -404,8 +404,18 @@ def heartbeat_status(heartbeat_root):
     return {"web": bool(web), "bili": bool(bili)}
 
 
-def heartbeat_action(kind, heartbeat_root, *, decide=None, fresh=False):
+def _clean_current_intent(intent):
+    if intent is None:
+        return None
+    if (not isinstance(intent, str) or not intent.strip() or len(intent) > 400
+            or any(ord(char) < 32 and char not in "\t\n\r" for char in intent)):
+        raise ValueError("heartbeat_intent_invalid")
+    return intent.strip()
+
+
+def heartbeat_action(kind, heartbeat_root, *, decide=None, fresh=False, intent=None):
     """Run one configured heartbeat action through the existing owner-authorized exploration path."""
+    intent = _clean_current_intent(intent)
     config = _heartbeat_config(heartbeat_root)
     if not config["enabled"]:
         return {"status": "unavailable", "reason": "heartbeat_not_configured"}
@@ -432,6 +442,8 @@ def heartbeat_action(kind, heartbeat_root, *, decide=None, fresh=False):
                              if row["status"] != "retired"), key=lambda row: row["updated_at"], reverse=True)[:4]
 
     def decide_for_heartbeat(stage, material):
+        if intent is not None and stage in {"discover", "action"}:
+            material = {**material, "own_current_intent": intent}
         if mood and stage in {"discover", "action"}:
             material = {**material, "own_recent_mood": mood["mood_self_report"]}
         if tendencies:
@@ -473,6 +485,29 @@ def heartbeat_action(kind, heartbeat_root, *, decide=None, fresh=False):
         return {"status": "unavailable", "reason": "heartbeat_action_invalid"}
     outcome = {key: result[key] for key in ("status", "reason", "id")
                if key in result}
+    if result.get("status") == "recorded" and isinstance(result.get("id"), str):
+        outcome["experience_id"] = result["id"]
+        outcome["result_verified"] = False
+        try:
+            saved = _load_prior_record(root, result["id"])
+            matches = (saved.get("selected_url") == result.get("source")
+                       and saved.get("source_sha256") == result.get("source_sha256")
+                       and saved.get("observed_quote") == result.get("observed_quote")
+                       and saved.get("feeling") == result.get("feeling")
+                       and saved.get("next_interest") == result.get("next_interest"))
+            if matches:
+                outcome["result_verified"] = True
+                for key, value_key, limit in (
+                        ("source", "selected_url", 1000),
+                        ("source_sha256", "source_sha256", 64),
+                        ("source_fact_excerpt", "observed_quote", 400),
+                        ("feeling", "feeling", 240),
+                        ("follow_up_interest", "next_interest", 400)):
+                    value = saved.get(value_key)
+                    if isinstance(value, str) and value.strip():
+                        outcome[key] = value.strip()[:limit]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     for key in ("brain_decision", "brain_decisions"):
         if key in result:
             outcome[key] = result[key]
@@ -784,6 +819,7 @@ def explore_once(root, candidates, decide, *, prior_id=None, read=None, page_rea
     pending.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     pending.rename(directory / "EXPERIENCE.json")
     return {"status": "recorded", "id": record_id, "source": successful["source"],
+            "source_sha256": _digest(excerpt),
             "action_id": successful_action_id, "actions": actions,
             "observed_quote": quote, "feeling": feeling, "next_interest": interest,
             "based_on": successful_based_on, "interest_retirement": retirement,
@@ -973,9 +1009,12 @@ def main():
     parser.add_argument("--heartbeat-status", action="store_true", help="print only available heartbeat options")
     parser.add_argument("--heartbeat-action", choices=("web", "bili"), help="perform one configured exploration action")
     parser.add_argument("--heartbeat-fresh", action="store_true", help="explore without showing previous interests or tendencies")
+    parser.add_argument("--intent", help="bounded current owner intent for local activity selection")
     args = parser.parse_args()
     if args.heartbeat_fresh and not args.heartbeat_action:
         parser.error("--heartbeat-fresh requires --heartbeat-action")
+    if args.intent is not None and not args.heartbeat_action:
+        parser.error("--intent requires --heartbeat-action")
     if args.heartbeat_status or args.heartbeat_action:
         if not args.heartbeat_root or args.repository or args.bili_auth_file or args.bili_subtitle or args.bili_discover:
             parser.error("heartbeat mode requires --heartbeat-root and cannot be combined with manual exploration options")
@@ -985,7 +1024,8 @@ def main():
             print(json.dumps(heartbeat_status(args.heartbeat_root), ensure_ascii=False))
             return 0
         try:
-            result = heartbeat_action(args.heartbeat_action, args.heartbeat_root, fresh=args.heartbeat_fresh)
+            result = heartbeat_action(args.heartbeat_action, args.heartbeat_root, fresh=args.heartbeat_fresh,
+                                      intent=args.intent)
         except (ValueError, KeyError, OSError, model.SafeFailure) as exc:
             reason = exc.category if isinstance(exc, model.SafeFailure) else "exploration_input_or_model_result_invalid"
             result = {"status": "unavailable", "reason": reason}

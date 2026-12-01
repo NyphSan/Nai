@@ -10,13 +10,13 @@
     <h3>后来查到哪了</h3><p data-journey></p><ul data-materials></ul><p data-progress></p>
     <section data-revisit-section hidden><h3>她后来怎么打算的</h3><ul data-revisits></ul></section>
     <h3>我留过的线索</h3><ul data-list></ul>
-    <form><label for="clueText">给她留一句线索</label>
+    <form><label for="clueText">给她留条线索</label>
       <textarea id="clueText" maxlength="600" placeholder="你想让奈留意什么？"></textarea>
       <footer><a href="/config?page=overview">看完整经历</a><button type="submit">留给奈</button></footer>
       <output aria-live="polite"></output>
     </form>`;
   const find = (s) => dialog.querySelector(s);
-  const field = find('textarea'), save = find('[type=submit]'), notice = find('output');
+  const field = find('textarea'), save = find('[type=submit]'), notice = find('output'), clueForm = find('form');
   let current = null, active = null, loading = 0, pending = false;
   let draftKey = '', requestId = null;
   const labels = {pending:'等奈自己看', adopted:'奈决定参考', deferred:'奈暂时搁下了'};
@@ -36,6 +36,15 @@
     return {route_id:q.route, question_id:q.question_id, revision:q.revision};
   }
   function message(text) { notice.textContent = text; }
+  function updateClueControl(q) {
+    const answered = q?.state === 'answered';
+    field.disabled = answered || pending;
+    save.disabled = answered || pending || !field.value.trim();
+    clueForm.classList.toggle('clue-closed', answered);
+    if (answered) message('这道题已有答案，不能再留复议线索。');
+    else if (q?.state === 'put_aside') message('这只是留条复议线索，不会自动恢复问题；下次由奈决定是否继续。');
+    else message('留线索后，由奈自己决定何时看、要不要用。');
+  }
   const dateFormat = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', month:'numeric',
     day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false});
   function when(value) {
@@ -43,6 +52,7 @@
     return Number.isFinite(at) ? dateFormat.format(at) : '';
   }
   function renderQuestion(q) {
+    updateClueControl(q);
     find('[data-question]').textContent = q.question;
     find('[data-care]').textContent = [when(q.first_occurred_at), q.why_care].filter(Boolean).join(' · ');
     const state = {open:'还没弄明白', partial:'弄明白了一部分', answered:'已有答案', put_aside:'奈决定先放下'};
@@ -109,18 +119,18 @@
     const key = JSON.stringify(identity(active));
     if (key !== draftKey) { field.value = ''; requestId = null; draftKey = key; }
     renderQuestion(active);
-    message('留线索后，由奈自己决定何时看、要不要用。');
     listMessage('正在读…');
     dialog.showModal();
-    save.disabled = pending || !field.value.trim();
+    updateClueControl(active);
     void read(active);
   });
   find('[data-close]').onclick = () => dialog.close();
-  field.oninput = () => { requestId = null; save.disabled = pending || !field.value.trim(); };
+  field.oninput = () => { requestId = null; updateClueControl(active); };
   find('form').onsubmit = async (event) => {
     event.preventDefault();
     const q = active, text = field.value.trim();
     if (!q || !text || pending) return;
+    if (q.state === 'answered') { updateClueControl(q); return; }
     pending = true; field.disabled = true; save.disabled = true;
     requestId ||= crypto.randomUUID();
     const submittedId = requestId;
@@ -128,7 +138,10 @@
       await window.companionRequest('/api/question-clue', {method:'POST',
         body:{...identity(q), text, request_id:submittedId}});
       if (requestId === submittedId) {
-        field.value = ''; requestId = null; message('线索已留在这道题旁。');
+        field.value = ''; requestId = null;
+        message(q.state === 'put_aside'
+          ? '复议线索已留在这道题旁；问题没有恢复。下次由奈决定是否继续。'
+          : '线索已留在这道题旁，由奈自己决定何时看、要不要用。');
       }
       if (dialog.open && draftKey === JSON.stringify(identity(q))) await read(q);
     } catch (error) {
@@ -136,7 +149,11 @@
       else if (error.status === 409) message('这道题已有变化，请刷新首页再打开。');
       else message('还没确认保存。可以保留原文再试。');
     } finally {
-      pending = false; field.disabled = false; save.disabled = !field.value.trim();
+      pending = false;
+      const answered = active?.state === 'answered';
+      field.disabled = answered;
+      save.disabled = answered || !field.value.trim();
+      clueForm.classList.toggle('clue-closed', answered);
     }
   };
 })();

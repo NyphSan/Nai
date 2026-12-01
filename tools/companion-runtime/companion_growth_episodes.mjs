@@ -37,7 +37,18 @@ function closeReason(previous,event,gap,silenceMs){
   return null;
 }
 
-export function createGrowthEpisodes({db,root,scope,clock=Date.now,reflect,persist,verifySources=()=>true,applyMood=()=>null}){
+// A single lived interaction can matter without becoming a durable preference.
+// These fields are supplied by the runtime only after its receipt/source checks.
+function hasOwnParticipation(source){
+  if(source.outcome==='accepted'&&typeof source.response==='string'&&source.response.trim())return true;
+  return ['accepted','silent'].includes(source.outcome)&&Array.isArray(source.decisions)
+    &&source.decisions.some(row=>typeof row.attention==='string'&&row.attention.trim()
+      &&typeof row.stance==='string'&&row.stance.trim()
+      &&['reply','silent'].includes(row.choice)
+      &&['willing','reluctant','unwilling','undecided'].includes(row.willingness));
+}
+
+export function createGrowthEpisodes({db,root,scope,clock=Date.now,reflect,persist,verifySources=()=>true,applyMood=()=>null,runBridge=null}){
   const key=JSON.stringify(scope);
   let prepared;
   function prepare(){
@@ -64,7 +75,7 @@ export function createGrowthEpisodes({db,root,scope,clock=Date.now,reflect,persi
   function atomic(work){db.exec('BEGIN IMMEDIATE');try{const result=work();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
   function close(row,reason,kind='chat'){
     const sources=JSON.parse(row.source_rows);
-    if(kind==='chat'&&sources.length<2)return;
+    if(kind==='chat'&&sources.length<2&&!sources.some(hasOwnParticipation))return;
     const episodeId='reflection:'+createHash('sha256').update(JSON.stringify([key,sources.map(source=>[source.event_id,source.source_hash])])).digest('hex');
     prepare().closeEpisode.run(key,episodeId,kind,row.actor,row.source_rows,row.last_ms,reason);
   }
@@ -115,42 +126,66 @@ export function createGrowthEpisodes({db,root,scope,clock=Date.now,reflect,persi
       .all(key).map(row=>({eventId:row.episode_id,kind:'growth_reflection'}));
   }
   function published(event){prepare();db.prepare('UPDATE companion_growth_episode_outbox SET published=1 WHERE scope_key=? AND episode_id=?').run(key,event.eventId);}
+  async function bridgeOperation(operation,payload){
+    if(typeof runBridge==='function')return runBridge(operation,payload);
+    if(typeof globalThis.run==='function')return globalThis.run(operation,payload);
+    return null;
+  }
+  function decodeStoredResult(value){
+    if(typeof value==='string'&&value.startsWith('{'))try{
+      const parsed=JSON.parse(value);
+      if(parsed?.version===1&&typeof parsed.executionState==='string')return parsed;
+    }catch{}
+    return {version:1,executionState:value};
+  }
   async function execute(event){
     const config=growthConfig(root);
     if(!config)return {executionState:'disabled',sendState:'not_started'};
     const row=prepare().readClosed.get(key,event.event_id);
-    if(!row||row.result)return {executionState:row?.result??'source_missing',sendState:'not_started'};
+    if(!row||row.result){const stored=decodeStoredResult(row?.result??'source_missing');
+      return {executionState:stored.executionState,sendState:'not_started',...(stored.self_changes?{self_changes:stored.self_changes}:{})};}
     const sources=JSON.parse(row.source_rows);
     const modelScope={kind:scope.kind,id:scope.conversationId};
     const conflicted=db.prepare('SELECT source_conflict FROM companion_growth_episode_events WHERE scope_key=? AND source_id=?');
     const conflict=sources.some(source=>conflicted.get(key,source.event_id)?.source_conflict!==0);
     const usable=!conflict&&await verifySources(sources);
     const learningSources=row.kind==='chat'?eligibleChatLearningSources(sources):[];
-    let question_context=[];
+    let question_context=[],self_context=[];
     if(usable&&row.kind==='chat')try{
-      const result=await run('question_context',{});
+      const result=await bridgeOperation('question_context',{});
       if(result?.status==='ok'&&Array.isArray(result.items))question_context=result.items.slice(0,3);
     }catch{}
+    if(usable)try{
+      const situation=Array.from(sources.map(source=>source.facts).join(' ').trim()).slice(0,500).join('');
+      const result=await bridgeOperation('self_context',{situation,speaker_class:null});
+      if(result?.status==='ok'&&Array.isArray(result.items))self_context=result.items.slice(0,3);
+    }catch{}
     const proposal=usable?await reflect({episode_id:row.episode_id,event_kind:modelKind[row.kind],actor:{id:row.actor},scope:modelScope,
-      ...(question_context.length?{question_context}:{}),
+      question_context,self_context,
       ...(row.kind==='chat'?{learning_source_spans:learningSources.flatMap(source=>source.learning_spans.map(span=>({ref:source.event_id,...span})))}:{}),
       sources:sources.map(source=>({ref:source.event_id,source_hash:source.source_hash,kind:sourceKind[row.kind],scope:modelScope,excerpt:source.facts,
         ...(row.kind==='chat'&&source.response?{response:source.response}:{}),
         ...(row.kind==='chat'&&source.decisions?.length?{decisions:source.decisions}:{})}))}):null;
-    let result='no_change';
+    let result='no_change',selfChangeReceipts=[];
     if(!usable)result=conflict?'source_conflict':'source_unavailable';
     else if(proposal?.status!=='ok')result=proposal?.error_code??'reflection_unavailable';
-    else if(proposal.candidates?.length||proposal.questions?.length){
+    else if(proposal.candidates?.length||proposal.questions?.length||proposal.self_changes?.length){
       const saved=await persist({episodeId:row.episode_id,kind:row.kind,actor:row.actor,proposal,sources});
       if(saved?.status!=='ok')result=saved?.error_code??'candidate_unavailable';
       else{
         const questionResults=Array.isArray(saved.questions)?saved.questions:[];
         const questionFailure=proposal.questions?.length&&questionResults.some(item=>!['opened','merged_source','exists','closed'].includes(item?.status));
         const rejectedQuestion=proposal.rejected_questions?.[0];
+        const selfResults=Array.isArray(saved.self_changes)?saved.self_changes:[];
+        const selfSuccess=selfResults.length===proposal.self_changes?.length
+          &&selfResults.every(item=>['created','updated','duplicate'].includes(item?.status));
+        const selfFailure=selfResults.find(item=>!['created','updated','duplicate'].includes(item?.status));
         if(proposal.candidates?.length)result=questionFailure?'candidate_proposed_question_unavailable':rejectedQuestion?'candidate_proposed_question_rejected':'candidate_proposed';
         else if(questionFailure)result=`question_unavailable:${questionResults.find(item=>!['opened','merged_source','exists','closed'].includes(item?.status))?.error_code??'store_rejected'}`;
         else if(rejectedQuestion)result=`question_rejected:${rejectedQuestion}`;
-        else result=questionResults.some(item=>item.status==='opened'||item.status==='merged_source')?'question_proposed':'question_existing';
+        else if(proposal.questions?.length)result=questionResults.some(item=>item.status==='opened'||item.status==='merged_source')?'question_proposed':'question_existing';
+        else if(proposal.self_changes?.length)result=selfSuccess?'self_updated':`self_update_unavailable:${selfFailure?.error_code??selfFailure?.status??'receipt_missing'}`;
+        if(proposal.self_changes?.length)selfChangeReceipts=selfResults;
       }
     }
     if(usable&&row.kind==='chat'&&proposal?.status==='ok'&&proposal.mood){
@@ -166,14 +201,16 @@ export function createGrowthEpisodes({db,root,scope,clock=Date.now,reflect,persi
         if(result==='no_change'&&mood)result=`mood_${mood.status}`;
       }
     }
-    db.prepare("UPDATE companion_growth_episode_outbox SET result=?,source_rows='[]' WHERE scope_key=? AND episode_id=?").run(result,key,row.episode_id);
-    return {executionState:result,sendState:'not_started'};
+    const stored= selfChangeReceipts.length?JSON.stringify({version:1,executionState:result,self_changes:selfChangeReceipts}):result;
+    db.prepare("UPDATE companion_growth_episode_outbox SET result=?,source_rows='[]' WHERE scope_key=? AND episode_id=?").run(stored,key,row.episode_id);
+    return {executionState:result,sendState:'not_started',...(selfChangeReceipts.length?{self_changes:selfChangeReceipts}:{})};
   }
   function interrupted(row){
-    const outcome=prepare().readClosed.get(key,row.event_id)?.result??'reflection_interrupted';
+    const raw=prepare().readClosed.get(key,row.event_id)?.result??'reflection_interrupted';
+    const stored=decodeStoredResult(raw),outcome=stored.executionState;
     db.prepare("UPDATE companion_growth_episode_outbox SET result=?,source_rows='[]' WHERE scope_key=? AND episode_id=?")
-      .run(outcome,key,row.event_id);
-    return {executionState:outcome,sendState:'not_started'};
+      .run(raw,key,row.event_id);
+    return {executionState:outcome,sendState:'not_started',...(stored.self_changes?{self_changes:stored.self_changes}:{})};
   }
   return {stage,tick,pending,published,execute,interrupted,accepts:kind=>kind==='growth_reflection'};
 }

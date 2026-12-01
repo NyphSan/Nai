@@ -80,7 +80,7 @@ export function createGrowthRuntime({db,root,scope,clock,python,reflect,applyMoo
     reflect:reflect??(input=>runInternalModelJson(python,reflection,input,60000)),
     applyMood:(...args)=>applyMood?.(...args),
     verifySources:async sources=>(await run('verify',{sources,originals:originals(sources)})).status==='ok',
-    persist:payload=>run('propose',payload)});
+    persist:payload=>run('propose',payload),runBridge:run});
   let observationReady=false;
   function ensureObservations(){
     if(observationReady)return;
@@ -160,7 +160,7 @@ export function createGrowthRuntime({db,root,scope,clock,python,reflect,applyMoo
     if(!relevant.length&&!['accepted','silent'].includes(event.outcome))return;
     ensureObservations();
     db.prepare(`INSERT OR IGNORE INTO companion_growth_observations(scope_key,event_id,payload)
-      VALUES (?,?,?)`).run(scopeKey,event.event_id,JSON.stringify({event,relevant,acceptedReply:reply,accepted_replies}));
+      VALUES (?,?,?)`).run(scopeKey,event.event_id,JSON.stringify({event,request_id:key,relevant,acceptedReply:reply,accepted_replies}));
   }
   function drain({includeMaintenance=true}={}){
     if(!growthEnabled(root)||draining)return draining;

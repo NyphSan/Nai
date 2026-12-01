@@ -28,8 +28,10 @@ NATIVE_TOOL_NAMES = TOOL_NAMES | {"qq_find_stickers", "qq_find_attachments", "qq
 # The native runtime's fixed instructions already consumed ~17k tokens in the
 # observed production turn. A 16k trigger repeatedly compacted before any
 # terminal action. Keep a finite window with room for the scene and tool result.
-SHARED_CONTEXT_WINDOW = 64000
-SHARED_COMPACT_AT = 52000
+SHARED_CONTEXT_WINDOW_CAP = 500000
+SHARED_COMPACT_FRACTION = 0.80
+MODEL_CACHE_PATH = Path.home() / ".codex" / "models_cache.json"
+MODEL_CACHE_MAX_BYTES = 1024 * 1024
 THREAD_SOURCE_LABELS = {"QQ", "QQ群", "QQ私聊"}
 
 
@@ -242,7 +244,56 @@ def effective_servers(config):
     return raw
 
 
-def shared_thread_config(servers, provider="openai"):
+def _unique_json_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate_json_key")
+        value[key] = item
+    return value
+
+
+def _model_context_overrides(model, cache_path=None):
+    """Use only exact-slug context metadata from the bounded local Codex cache.
+
+    An unavailable or malformed cache means no thread-level context override;
+    the host keeps its own default instead of inheriting the old fixed window.
+    """
+    if not isinstance(model, str) or not model or len(model) > 128:
+        return {}
+    path = MODEL_CACHE_PATH if cache_path is None else Path(cache_path)
+    try:
+        if path.is_symlink():
+            return {}
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > MODEL_CACHE_MAX_BYTES:
+            return {}
+        cache = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return {}
+    models = cache.get("models") if isinstance(cache, dict) else None
+    if not isinstance(models, list):
+        return {}
+    matches = [item for item in models if isinstance(item, dict) and item.get("slug") == model]
+    if len(matches) != 1:
+        return {}
+    metadata = matches[0]
+    context_window = metadata.get("context_window")
+    max_context_window = metadata.get("max_context_window")
+    effective_percent = metadata.get("effective_context_window_percent")
+    if (type(context_window) is not int or context_window <= 0
+            or type(max_context_window) is not int or max_context_window <= 0
+            or type(effective_percent) not in (int, float) or not 1 <= effective_percent <= 100):
+        return {}
+    capacity = min(context_window, max_context_window, SHARED_CONTEXT_WINDOW_CAP)
+    effective_capacity = int(capacity * effective_percent / 100)
+    compact_at = int(effective_capacity * SHARED_COMPACT_FRACTION)
+    if effective_capacity <= 0 or compact_at <= 0 or compact_at >= effective_capacity:
+        return {}
+    return {"model_context_window": capacity, "model_auto_compact_token_limit": compact_at}
+
+
+def shared_thread_config(servers, provider="openai", *, model=None, cache_path=None):
     """Thread-only restrictions; never mutate shared host defaults."""
     # Reuse the same validated names and feature set as the dedicated runner.
     effective_servers({"mcp_servers": servers})
@@ -251,11 +302,11 @@ def shared_thread_config(servers, provider="openai"):
     probe = common._probe_module()
     config = {"features." + name: False for name in probe.OFFICIAL_FEATURES_DISABLED}
     config.update({"project_doc_max_bytes": 0, "web_search": "disabled",
-                   "model_provider": provider, "model_context_window": SHARED_CONTEXT_WINDOW,
-                   "model_auto_compact_token_limit": SHARED_COMPACT_AT,
+                   "model_provider": provider,
                    "cloud.skills.enabled": False, "skills.include_instructions": False,
                    "tools.experimental_request_user_input.enabled": False,
                    "tools.update_plan.enabled": False})
+    config.update(_model_context_overrides(model, cache_path))
     for name in servers:
         config["mcp_servers." + name + ".enabled"] = False
     return config
@@ -365,6 +416,14 @@ def _native_tool_definitions(actions):
         action_status=getattr(actions, "action_status_enabled", False) is True,
         attachment_lookup=os.environ.get("COMPANION_ATTACHMENT_LOOKUP") == "1",
     )
+    # Host opt-in only; the bound JS action remains the authority for eligibility.
+    if getattr(actions, "ordinary_group_reply_without_decision", False) is True:
+        for tool in tools:
+            if tool["name"] == "qq_reply":
+                tool["description"] = (
+                    "向当前绑定群聊回复。message是实际要说的话；decision可省略，"
+                    "如提供仍按当前brain_context校验。发送是否受理以实际工具回执为准。"
+                )
     if hasattr(actions, "sticker_lookup_active"):
         actions.sticker_lookup_active = any(tool["name"] == "qq_find_stickers" for tool in tools)
     return tools
@@ -433,7 +492,7 @@ def register_task_preview_transport(native_actions, binding, turn_id, turn_start
 def run_shared(proc, *, thread_id, cwd, model, effort, prompt, timeout,
                sink, native_actions, before_turn, on_context_window=None, expected_model_provider="openai",
                before_cleanup=None, input_items=None, source_label="QQ",
-               task_preview_binding=None, task_preview_input_path=None):
+               task_preview_binding=None, task_preview_input_path=None, model_cache_path=None):
     """Preparation path: create once or resume an original-ledger binding.
 
     Closing proc closes only the stdio socket bridge. No shared-host restart,
@@ -459,7 +518,8 @@ def run_shared(proc, *, thread_id, cwd, model, effort, prompt, timeout,
         client.write({"method": "initialized"})
         servers = effective_servers(client.request("config/read", {"includeLayers": False}).get("config", {}))
         params = {"cwd": str(cwd), "model": model, "approvalPolicy": "never",
-                  "sandbox": "read-only", "config": shared_thread_config(servers, expected_model_provider)}
+                  "sandbox": "read-only", "config": shared_thread_config(
+                      servers, expected_model_provider, model=model, cache_path=model_cache_path)}
         if thread_id is None:
             params.update(ephemeral=False, dynamicTools=_native_tool_definitions(native_actions))
             response = client.request("thread/start", params)

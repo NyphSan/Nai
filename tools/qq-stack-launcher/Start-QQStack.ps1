@@ -217,15 +217,16 @@ try {
                     $worker=$before.worker
                     if ($before.supervisor.control -eq 'active' -and $before.supervisor.controller.state -in @('absent','stale_owner') -and
                         $worker.status -in @('configured','stale_lock') -and -not $worker.paused -and -not $worker.stopped -and
-                        $worker.pending -eq 0 -and $worker.attempting -eq 0 -and $worker.unknown -eq 0) {
+                        $worker.attempting -eq 0 -and $worker.unknown -eq 0) {
                         # Original recovery verifies dead identities and archives their
-                        # exact leases. It never resumes a pause or retries UNKNOWN.
+                        # exact leases. Pending inbox items are retained and do not
+                        # prove a live writer. Pauses and UNKNOWN are never retried.
                         $recovery=Invoke-Manager 'group-recover' @('--route',$group.key)
                         $after=Invoke-Manager 'group-status' @('--route',$group.key)
                         if ($after.supervisor.control -eq 'active' -and $after.supervisor.controller.state -eq 'absent' -and
                             $after.worker.status -eq 'configured' -and $after.worker.lock_present -eq $false -and
                             -not $after.worker.paused -and -not $after.worker.stopped -and
-                            $after.worker.pending -eq 0 -and $after.worker.attempting -eq 0 -and $after.worker.unknown -eq 0) {
+                            $after.worker.attempting -eq 0 -and $after.worker.unknown -eq 0) {
                             $request=Invoke-Manager 'group-start' @('--route',$group.key,'--max-seconds','86400','--max-messages','100')
                         }
                     }

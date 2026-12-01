@@ -343,7 +343,9 @@ def _run(request: dict) -> None:
     if connection_path.is_symlink() or not connection_path.is_file():
         raise EngineeringFailure("config_unavailable")
     connection = json.loads(connection_path.read_text(encoding="utf-8"))
-    if not isinstance(connection, dict) or connection.get("execution_lifecycle") not in {"shared", "episode"}:
+    if (not isinstance(connection, dict)
+            or connection.get("execution_lifecycle") not in {"shared", "episode", "session24h"}
+            or connection.get("execution_lifecycle") in {"episode", "session24h"} and "thread_id" in connection):
         raise EngineeringFailure("config_invalid")
     try:
         node_raw = Path(connection["node_path"])

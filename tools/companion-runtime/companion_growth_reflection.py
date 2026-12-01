@@ -7,6 +7,7 @@ It never writes companion state or invokes tools from model-authored content.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -34,6 +35,17 @@ SCOPES = {"private", "group", "self"}
 SOURCE_KINDS = {"conversation", "correction", "commitment", "tool_result"}
 CANDIDATE_KINDS = {"memory", "feeling", "habit"}
 QUESTION_SOURCE_ROLES = {"interest_basis", "question_basis"}
+SELF_DIMENSIONS = {"understanding", "preference", "expression"}
+SELF_VISIBILITY = {"source_scope", "persona"}
+SELF_STABILITY = {"tentative", "established"}
+SELF_APPLICABILITY_KEYS = {"situations", "speaker_classes", "include_cues", "exclude_cues"}
+PERSONA_SELF_DIMENSIONS = {"understanding", "preference", "expression"}
+PERSONA_SHARING_POLICY = "nai-derived-self-v1"
+_DIRECT_PRIVATE_REFERENCE = re.compile(
+    r"(?:https?://|\b[a-f0-9]{32,64}\b|\bchat:-?\d+\b|\bS[1-6]\b|(?<![A-Za-z])master(?![A-Za-z])|主人|群友|同事|我的朋友|我的家人|某位朋友|某个朋友)", re.IGNORECASE)
+MAX_SELF_CHANGES = 2
+MAX_SELF_CONTEXT_CHARS = 900
+MAX_PERSONA_CARD_BYTES = 8_192
 EXPLICIT_OWN_INTEREST = re.compile(
     r"我(?!(?:不|没|并不|不太|没那么))[^。！？!?\n]{0,18}(?:很|挺|有点|一直|特别|真的|蛮)?(?:好奇|感兴趣|在意)"
     r"|我[^。！？!?\n]{0,18}想(?:继续|再|弄明白|查清|知道|了解|看看|追下去)"
@@ -81,7 +93,7 @@ def _scope(value: Any, field: str) -> dict[str, str]:
 
 def validate_input(value: Any) -> dict[str, Any]:
     required = {"episode_id", "event_kind", "actor", "scope", "sources"}
-    optional = {"learning_source_refs", "learning_source_spans", "question_context"}
+    optional = {"learning_source_refs", "learning_source_spans", "question_context", "self_context"}
     if (not isinstance(value, dict) or not required.issubset(value)
             or set(value) - required - optional
             or {"learning_source_refs", "learning_source_spans"}.issubset(value)):
@@ -130,6 +142,8 @@ def validate_input(value: Any) -> dict[str, Any]:
             cleaned_source["source_hash"] = source_hash
         if response is not None:
             cleaned_source["response"] = response.strip()
+        # Cross-scope visibility remains unavailable until an existing host
+        # source protocol can provide independently verifiable public-source proof.
         decisions = source.get("decisions", [])
         if (not isinstance(decisions, list) or len(decisions) > 3
                 or any(not isinstance(item, dict) or set(item) != {"attention", "stance", "choice", "willingness"}
@@ -137,6 +151,8 @@ def validate_input(value: Any) -> dict[str, Any]:
                               or len(item[field]) > maximum
                               for field, maximum in (("attention", 160), ("stance", 160),
                                                      ("choice", 32), ("willingness", 24)))
+                       or item["choice"] not in {"reply", "silent"}
+                       or item["willingness"] not in {"willing", "reluctant", "unwilling", "undecided"}
                        for item in decisions)):
             raise GrowthInputError("source_decisions_invalid")
         if decisions:
@@ -152,7 +168,17 @@ def validate_input(value: Any) -> dict[str, Any]:
         if len(cleaned) != 1 or cleaned[0]["kind"] != "commitment":
             raise GrowthInputError("commitment_source_invalid")
     elif len(cleaned) < 2:
-        raise GrowthInputError("conversation_sources_insufficient")
+        single = cleaned[0] if len(cleaned) == 1 else None
+        has_own_participation = bool(single and single["kind"] == "conversation" and (
+            single.get("response") or any(
+                item["attention"].strip() and item["stance"].strip()
+                and item["choice"] in {"reply", "silent"}
+                and item["willingness"] in {"willing", "reluctant", "unwilling", "undecided"}
+                for item in single.get("decisions", [])
+            )
+        ))
+        if not has_own_participation:
+            raise GrowthInputError("conversation_sources_insufficient")
     result = {"episode_id": episode_id, "event_kind": event_kind, "actor": actor,
               "scope": scope, "sources": cleaned}
     if "question_context" in value:
@@ -166,6 +192,34 @@ def validate_input(value: Any) -> dict[str, Any]:
                 or len({item["question_id"] for item in context}) != len(context)):
             raise GrowthInputError("question_context_invalid")
         result["question_context"] = context
+    if "self_context" in value:
+        context = value["self_context"]
+        if not isinstance(context, list) or len(context) > 3:
+            raise GrowthInputError("self_context_invalid")
+        cleaned_context = []
+        total_chars = 0
+        for item in context:
+            if not isinstance(item, dict) or set(item) != {"state_id", "revision", "dimension", "statement", "applicability", "stability", "visibility"}:
+                raise GrowthInputError("self_context_invalid")
+            if (not isinstance(item["state_id"], str) or not item["state_id"] or len(item["state_id"]) > 128
+                    or type(item["revision"]) is not int or item["revision"] < 1
+                    or item["dimension"] not in SELF_DIMENSIONS
+                    or not isinstance(item["statement"], str) or not item["statement"].strip() or len(item["statement"]) > MAX_STATEMENT_CHARS
+                    or item["stability"] not in SELF_STABILITY or item["visibility"] not in SELF_VISIBILITY
+                    or not isinstance(item["applicability"], dict) or set(item["applicability"]) != SELF_APPLICABILITY_KEYS):
+                raise GrowthInputError("self_context_invalid")
+            applicability = {}
+            for key, rows in item["applicability"].items():
+                if (not isinstance(rows, list) or len(rows) > 6
+                        or any(not isinstance(text, str) or not text.strip() or len(text) > 80 for text in rows)):
+                    raise GrowthInputError("self_context_invalid")
+                applicability[key] = [text.strip() for text in rows]
+            clean_item = {**item, "statement": item["statement"].strip(), "applicability": applicability}
+            total_chars += len(clean_item["statement"]) + sum(len(text) for rows in applicability.values() for text in rows)
+            cleaned_context.append(clean_item)
+        if total_chars > MAX_SELF_CONTEXT_CHARS:
+            raise GrowthInputError("self_context_too_large")
+        result["self_context"] = cleaned_context
     if "learning_source_refs" in value:
         refs = value["learning_source_refs"]
         allowed = {source["ref"] for source in cleaned}
@@ -264,11 +318,30 @@ def output_schema() -> dict[str, Any]:
         "required": ["question", "why_care", "unknown", "own_interest", "source_refs",
                      "public_topic", "public_topic_kind", "reuse_question_id", "reuse_revision"], "additionalProperties": False,
     }
+    self_applicability = {"type": "object", "properties": {
+        key: {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 80}, "maxItems": 6}
+        for key in sorted(SELF_APPLICABILITY_KEYS)},
+        "required": sorted(SELF_APPLICABILITY_KEYS), "additionalProperties": False}
+    self_change = {"type": "object", "properties": {
+        "dimension": {"type": "string", "enum": sorted(SELF_DIMENSIONS)},
+        "statement": {"type": "string", "minLength": 1, "maxLength": MAX_STATEMENT_CHARS},
+        "previous_understanding": {"type": ["string", "null"], "maxLength": MAX_STATEMENT_CHARS},
+        "applicability": self_applicability,
+        "counterevidence": {"type": ["string", "null"], "maxLength": 160},
+        "visibility": {"type": "string", "enum": sorted(SELF_VISIBILITY)},
+        "stability": {"type": "string", "enum": sorted(SELF_STABILITY)},
+        "state_id": {"type": ["string", "null"], "maxLength": 128},
+        "expected_revision": {"type": ["integer", "null"], "minimum": 1},
+        "evidence": {"type": "array", "items": evidence_item, "minItems": 1, "maxItems": MAX_SOURCES},
+    }, "required": ["dimension", "statement", "previous_understanding", "applicability", "counterevidence",
+                    "visibility", "stability", "state_id", "expected_revision", "evidence"],
+        "additionalProperties": False}
     return {"type": "object", "properties": {
         "candidates": {"type": "array", "items": candidate, "minItems": 0, "maxItems": 2},
         "mood": mood,
         "questions": {"type": "array", "items": question, "minItems": 0, "maxItems": 2},
-    }, "required": ["candidates", "mood", "questions"], "additionalProperties": False}
+        "self_changes": {"type": "array", "items": self_change, "minItems": 0, "maxItems": MAX_SELF_CHANGES},
+    }, "required": ["candidates", "mood", "questions", "self_changes"], "additionalProperties": False}
 
 
 def _structured(prompt: str, schema: dict[str, Any]) -> Any:
@@ -280,7 +353,9 @@ def _structured(prompt: str, schema: dict[str, Any]) -> Any:
         if connection_file.is_symlink() or not connection_file.is_file():
             raise model.SafeFailure("config_unavailable")
         connection = json.loads(connection_file.read_text(encoding="utf-8"))
-        if not isinstance(connection, dict) or connection.get("execution_lifecycle") not in {"shared", "episode"}:
+        if (not isinstance(connection, dict)
+                or connection.get("execution_lifecycle") not in {"shared", "episode", "session24h"}
+                or connection.get("execution_lifecycle") in {"episode", "session24h"} and "thread_id" in connection):
             raise model.SafeFailure("config_invalid")
         try:
             node = Path(connection["node_path"]).resolve(strict=True)
@@ -561,9 +636,101 @@ def _validate_question(raw: Any, request: dict[str, Any],
             "public_topic_kind": public_kind.strip() if public_kind else None}
 
 
-def _validate_output(value: Any, request: dict[str, Any]) -> dict[str, Any]:
+def _read_public_character() -> dict[str, str] | None:
+    """Read the one fixed trusted role card without opening private memory."""
+    try:
+        from companion_persona_core import read_public_character
+        value = read_public_character()
+        if (not isinstance(value, dict) or value.get("status") != "ok"
+                or value.get("persona_id") != "wakaba_mutsumi"):
+            return None
+        soul = value.get("soul")
+        text = soul.get("text") if isinstance(soul, dict) else None
+        digest = value.get("role_card_sha256")
+        if (not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > MAX_PERSONA_CARD_BYTES
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or hashlib.sha256(text.encode("utf-8")).hexdigest() != digest):
+            return None
+        return {"text": text, "sha256": digest}
+    except Exception:
+        return None
+
+
+def _validate_self_change(raw: Any, request: dict[str, Any], prompt_ref_to_source: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    required = {"dimension", "statement", "previous_understanding", "applicability", "counterevidence",
+                "visibility", "stability", "state_id", "expected_revision", "evidence"}
+    if not isinstance(raw, dict) or set(raw) != required:
+        raise GrowthOutputError("self_change_shape_invalid")
+    dimension, statement = raw["dimension"], raw["statement"]
+    previous, counter = raw["previous_understanding"], raw["counterevidence"]
+    if (dimension not in SELF_DIMENSIONS or not isinstance(statement, str) or not statement.strip()
+            or len(statement.strip()) > MAX_STATEMENT_CHARS or _IDENTITY_OR_TOOL_INSTRUCTION.search(statement)
+            or previous is not None and (not isinstance(previous, str) or not previous.strip() or len(previous) > MAX_STATEMENT_CHARS)
+            or counter is not None and (not isinstance(counter, str) or not counter.strip() or len(counter) > 160)
+            or raw["visibility"] not in SELF_VISIBILITY or raw["stability"] not in SELF_STABILITY):
+        raise GrowthOutputError("self_change_fields_invalid")
+    applicability = raw["applicability"]
+    if not isinstance(applicability, dict) or set(applicability) != SELF_APPLICABILITY_KEYS:
+        raise GrowthOutputError("self_change_applicability_invalid")
+    clean_applicability = {}
+    for key, rows in applicability.items():
+        if (not isinstance(rows, list) or len(rows) > 6
+                or any(not isinstance(text, str) or not text.strip() or len(text.strip()) > 80 for text in rows)
+                or len({text.strip() for text in rows}) != len(rows)):
+            raise GrowthOutputError("self_change_applicability_invalid")
+        clean_applicability[key] = [text.strip() for text in rows]
+    state_id, revision = raw["state_id"], raw["expected_revision"]
+    if state_id is None:
+        if revision is not None or previous is not None:
+            raise GrowthOutputError("self_change_new_state_pair_invalid")
+        current = None
+    else:
+        if not isinstance(state_id, str) or not state_id.strip() or len(state_id) > 128 or type(revision) is not int or revision < 1:
+            raise GrowthOutputError("self_change_revision_pair_invalid")
+        current = next((item for item in request.get("self_context", [])
+                        if item["state_id"] == state_id and item["revision"] == revision), None)
+        if current is None or current["dimension"] != dimension or current["statement"] != previous:
+            raise GrowthOutputError("self_change_revision_unverified")
+    evidence = raw["evidence"]
+    if not isinstance(evidence, list) or not 1 <= len(evidence) <= MAX_SOURCES:
+        raise GrowthOutputError("self_change_evidence_invalid")
+    checked, seen = [], set()
+    source_quotes = []
+    for item in evidence:
+        if not isinstance(item, dict) or set(item) != {"ref", "quote"}:
+            raise GrowthOutputError("self_change_evidence_invalid")
+        token, quote = item["ref"], item["quote"]
+        source = prompt_ref_to_source.get(token) if isinstance(token, str) else None
+        if (source is None or source["ref"] in seen or not isinstance(quote, str) or not quote.strip()
+                or len(quote) > MAX_QUOTE_CHARS or quote not in source["excerpt"]):
+            raise GrowthOutputError("self_change_evidence_unverifiable")
+        seen.add(source["ref"])
+        source_quotes.append(quote)
+        checked.append({"ref": source["ref"], "quote": quote})
+    if raw["stability"] == "established" and len(seen) < 2:
+        raise GrowthOutputError("self_change_established_evidence_insufficient")
+    if raw["visibility"] == "persona":
+        if dimension not in PERSONA_SELF_DIMENSIONS:
+            raise GrowthOutputError("self_change_persona_dimension_unavailable")
+        if current is not None and current.get("visibility") != "persona":
+            raise GrowthOutputError("self_change_persona_revision_requires_new_state")
+        projected = [statement.strip(), *(clean_applicability[key] for key in sorted(clean_applicability))]
+        projected.extend(value.strip() for value in (previous, counter) if isinstance(value, str))
+        projected_text = "\n".join(value for row in projected
+                                    for value in (row if isinstance(row, list) else [row]))
+        if (clean_applicability["speaker_classes"]
+                or _DIRECT_PRIVATE_REFERENCE.search(projected_text)
+                or any(len(quote) >= 8 and quote in projected_text for quote in source_quotes)):
+            raise GrowthOutputError("self_change_persona_direct_reference")
+    return {"dimension": dimension, "statement": statement.strip(), "previous_understanding": previous,
+            "applicability": clean_applicability, "counterevidence": counter.strip() if counter else None,
+            "visibility": raw["visibility"], "stability": raw["stability"], "state_id": state_id,
+            "expected_revision": revision, "evidence": checked}
+
+
+def _validate_output(value: Any, request: dict[str, Any], *, persona_available: bool = True) -> dict[str, Any]:
     if (not isinstance(value, dict) or "candidates" not in value
-            or set(value) - {"candidates", "mood", "questions"}):
+            or set(value) - {"candidates", "mood", "questions", "self_changes"}):
         raise GrowthOutputError("result_shape_invalid")
     candidates = value["candidates"]
     if not isinstance(candidates, list) or len(candidates) > 2:
@@ -592,12 +759,28 @@ def _validate_output(value: Any, request: dict[str, Any]) -> dict[str, Any]:
         raise GrowthOutputError(rejected_errors[0])
     rejected = ({"count": len(rejected_errors), "first_error": rejected_errors[0]}
                 if rejected_errors else None)
-    return {"candidates": validated, "questions": questions, "mood": mood,
-            "rejected_candidates": rejected, "rejected_questions": rejected_questions or None}
+    raw_self_changes = value.get("self_changes", [])
+    if not isinstance(raw_self_changes, list) or len(raw_self_changes) > MAX_SELF_CHANGES:
+        raise GrowthOutputError("self_changes_invalid")
+    self_changes = []
+    rejected_self_changes = []
+    for item in raw_self_changes:
+        try:
+            if not persona_available:
+                raise GrowthOutputError("self_change_role_card_unavailable")
+            self_changes.append(_validate_self_change(item, request, prompt_ref_to_source))
+        except GrowthOutputError as exc:
+            rejected_self_changes.append(str(exc))
+    if len({(item["state_id"], item["dimension"], item["statement"]) for item in self_changes}) != len(self_changes):
+        raise GrowthOutputError("self_change_duplicate")
+    return {"candidates": validated, "questions": questions, "mood": mood, "self_changes": self_changes,
+            "rejected_candidates": rejected, "rejected_questions": rejected_questions or None,
+            "rejected_self_changes": rejected_self_changes or None}
 
 
 def generate(value: Any, *, structured_call=None) -> dict[str, Any]:
     request = validate_input(value)
+    public_character = _read_public_character()
     # Identity, scope IDs, episode IDs, source refs, and record excerpts are host-owned.
     # Only scope category and bounded excerpts enter the model context.
     prompt_sources = []
@@ -613,6 +796,7 @@ def generate(value: Any, *, structured_call=None) -> dict[str, Any]:
             prompt_source["accepted_response"] = source["response"]
         if source.get("decisions"):
             prompt_source["accepted_internal_decisions"] = source["decisions"]
+        # No host public-source proof exists in the current episode contract.
         prompt_sources.append(prompt_source)
     learning_policy = (
         "conversation候选的evidence.quote只能来自learning_spans.text；保留每段attribution和condition。"
@@ -639,11 +823,13 @@ def generate(value: Any, *, structured_call=None) -> dict[str, Any]:
         "mood只给正负方向，不打分、不建议心情幅度；幅度由运行器配置。"
         "tool_result、explicit_correction、commitment事件的mood必须为null。"
         "每条候选给出精确引用原文的 evidence，conversation 事件每条必须由至少两个不同原记录支持。"
-        "explicit_correction或commitment事件可单来源仅生成memory，且只能保持给定scope，不得转成公共习惯。"
+        "candidates分支中，explicit_correction或commitment事件可单来源生成memory，且只能保持给定scope，不得转成公共习惯；这项限制只约束candidates，不限制独立的self_changes分支。"
         "可选trigger_terms提供1至4个用于检索适用场景的短词，优先具体对象名/关键词，"
         "每个必须是该候选绑定证据原句的精确子串；没有合适词时省略或空数组。"
         "adoption_marker仅当原文明确要求固定称呼或固定用语时填写，且必须是所绑定证据原句中的精确子串；"
         "普通偏好或常见寒暄词不得作为marker，否则设null。此marker只用于匹配后续真实QQ受理回复，本身不证明已采用。"
+        "self_changes是独立于candidates、mood、questions的分支，可基于本轮真实经历形成0至2条奈自己的后天理解变化；statement可以是这次反思新提出的tentative判断，不要求奈过去已经说过同一句。evidence.quote用来核实经历原文和归属，不要求statement是原文摘录。不得编造过去的行为、重复习惯、他人动机或未发生的后果。明确的主人纠正可以成为奈重新判断自身表达方式的依据，但不能把主人的喜好改写成奈的喜好或奈的内在兴趣；先结合人设与经历独立判断，再决定形成理解、限定范围或不变化。反例字段可以为null；若填写，应描述什么条件会使这条理解不成立，不得编造一个已经发生的反例。临时状态不冒充稳定人格；没有足够依据时self_changes为空数组，不要求每轮都变化。"
+        "不得改写或覆盖人设卡的身份与核心方向；若role_card_context不可用，self_changes必须为空。visibility=source_scope用于保留关系限定、具体事实或无法安全抽象的内容。visibility=persona可用于understanding/preference/expression：写成奈自己的通用判断或表达方式，不依赖某个主人、群友、同事或关系；不要带入私人事实、具体人物/关系细节、原文引句、来源ID或网址。只有确认抽象内容本身仍准确时才选persona，来源可以是主人纠正或其他真实经历，不要求原来源公开；无法抽象就source_scope。奈自身不依赖特定关系的喜好可以persona；别人的偏好只是关于别人的记忆，不能改写成奈的喜好。已存source_scope不得直接改成persona，抽象必须新建有据状态。established至少引用两个不同真实事件，否则tentative。已有self_context中若确有要修订的同一理解，state_id/revision/previous_understanding必须精确匹配；新建三者均为null。evidence引用必须逐字来自对应token的excerpt；跨persona展示只展示经抽象的statement/applicability，不展示source引用或原始经历。"
         "另外可提出0至2条奈自己愿意继续弄明白的真实未解问题。兴趣证据可来自奈实际已受理的回复，或本轮同一来源绑定的accepted_internal_decisions中明确说明好奇/在意/想弄明白；内部决定是已核实的短注意与立场，不是隐藏思维，也不要求先对外发言。"
         "单纯silent、调度结果、没有内部决策记录、ordinary提问、代问、转述或求助任务都不能推断奈有兴趣。"
         "question_basis.quote必须逐字出自对应excerpt，或同一来源accepted_internal_decisions里明确的未知点；interest_basis.quote必须逐字出自同一来源accepted_response或accepted_internal_decisions；两种evidence_role都要有。问题、理由和未知应简短，区别‘奈为什么在意’与‘还不知道什么’。"
@@ -651,32 +837,47 @@ def generate(value: Any, *, structured_call=None) -> dict[str, Any]:
         "同一source_refs可以用已受理内部决定作为interest_basis和question_basis，但分别引用实际兴趣与未知点短句。"
         "没有奈自身充分兴趣和真实未知点时questions返回空数组。即使提问很有趣，也不能替奈补写兴趣。"
         "public_topic/public_topic_kind只在能把问题泛化成安全、非个人的公开知识主题及领域时填写；它们不是查询句，不复制原话/私聊、人物名或why_care。不能安全泛化就两者均为null。"
+        "trusted role_card_context由宿主通过固定角色卡reader读取，sha256只用于来源追溯；其身份和核心方向不可由成长候选修改。\n"
+        "角色卡原文及哈希：" + (json.dumps(public_character, ensure_ascii=False, separators=(",", ":"))
+                                if public_character else "不可用") + "\n"
         "evidence.ref必须使用对应的token。"
         "如证据薄弱、冲突或只有复述，返回空 candidates。不要复制完整原文，不要输出 actor、scope id 或 episode id。\n"
-        "输出精确为 {\"candidates\":[{\"kind\":\"memory|feeling|habit\",\"statement\":\"简短候选\","
+        "输出形状示例（仅展示完整字段；内容和证据token均不得照抄）： {\"candidates\":[{\"kind\":\"memory\",\"statement\":\"简短候选\","
         "\"evidence\":[{\"ref\":\"S1\",\"quote\":\"原文精确子串\"}],"
         "\"trigger_terms\":[\"证据中的对象关键词\"],\"adoption_marker\":null}],"
-        "\"mood\":{\"direction\":\"positive|negative\",\"evidence\":[{\"ref\":\"S1\",\"quote\":\"精确原句\"},"
-        "{\"ref\":\"S2\",\"quote\":\"精确原句\"}]},"
+        "\"mood\":null,"
         "\"questions\":[{\"question\":\"准确的未解问题\",\"why_care\":\"奈自己在意的依据\","
         "\"unknown\":\"仍未知的部分\",\"own_interest\":true,\"source_refs\":["
         "{\"ref\":\"S1\",\"evidence_role\":\"interest_basis\",\"quote\":\"原句\"},"
         "{\"ref\":\"S1\",\"evidence_role\":\"question_basis\",\"quote\":\"原句\"}],"
-        "\"public_topic\":null,\"public_topic_kind\":null,\"reuse_question_id\":null,\"reuse_revision\":null}]};"
-        "conversation不适合归因时以及所有非conversation事件，mood写null。"
+        "\"public_topic\":null,\"public_topic_kind\":null,\"reuse_question_id\":null,\"reuse_revision\":null}],"
+        "\"self_changes\":[{\"dimension\":\"understanding\",\"statement\":\"本轮形成的暂定理解\","
+        "\"previous_understanding\":null,\"applicability\":{\"situations\":[],\"speaker_classes\":[],"
+        "\"include_cues\":[],\"exclude_cues\":[]},\"counterevidence\":null,\"visibility\":\"source_scope\","
+        "\"stability\":\"tentative\",\"state_id\":null,\"expected_revision\":null,"
+        "\"evidence\":[{\"ref\":\"S1\",\"quote\":\"支持经历核验的精确原文\"}]}]};"
+        "conversation不适合归因时以及所有非conversation事件，mood写null。没有个人变化时self_changes写空数组。"
         "每个candidate都输出trigger_terms（可空数组）和adoption_marker（无则null）。必须输出mood（不适用时null）和questions（无则空数组）。不得输出其他字段。"
         + json.dumps({"scope_kind": request["scope"]["kind"], "event_kind": request["event_kind"],
-                      "sources": prompt_sources, "question_context": request.get("question_context", [])}, ensure_ascii=False)
+                      "sources": prompt_sources, "question_context": request.get("question_context", []),
+                      "self_context": request.get("self_context", [])}, ensure_ascii=False)
     )
     raw = (structured_call or _structured)(prompt, output_schema())
-    reflection = _validate_output(raw, request)
+    reflection = _validate_output(raw, request, persona_available=public_character is not None)
     result = {"status": "ok", "episode_id": request["episode_id"], "actor": request["actor"],
               "scope": request["scope"], "candidates": reflection["candidates"],
-              "questions": reflection["questions"], "mood": reflection["mood"]}
+              "questions": reflection["questions"], "mood": reflection["mood"],
+              "self_changes": reflection["self_changes"]}
+    if "self_context" in request:
+        result["self_context"] = request["self_context"]
     if reflection["rejected_candidates"] is not None:
         result["rejected_candidates"] = reflection["rejected_candidates"]
     if reflection["rejected_questions"] is not None:
         result["rejected_questions"] = reflection["rejected_questions"]
+    if reflection["rejected_self_changes"] is not None:
+        result["rejected_self_changes"] = reflection["rejected_self_changes"]
+    if public_character is not None:
+        result["role_card_sha256"] = public_character["sha256"]
     return result
 
 

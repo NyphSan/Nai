@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runPrivateWorker } from './companion_private_worker.mjs';
+import { personalDeferredRunId } from './companion_personal_task_recovery.mjs';
 
 const SCRIPT=fileURLToPath(import.meta.url);
 const DESCRIPTOR='descriptor.json';
@@ -16,6 +17,9 @@ const DESC_SCHEMA='nai-personal-runtime-v1';
 const STOP_SCHEMA='nai-personal-runtime-stop-v1';
 const OWNER_SCHEMA='nai-personal-runtime-ownership-v1';
 const SAFE_RESULT=new Set(['time_limit','managed_stop','stopped','worker_failed','disabled','foreign','internal_owner_mismatch','config_changed']);
+const SAFE_FAILURE_CODES=new Set(['ERR_SQLITE_ERROR','ERR_SQLITE_BUSY','EBUSY','EPERM','EACCES','ENOSPC','ENOENT','EIO',
+  'type_error','range_error','unexpected_error']);
+const SAFE_FAILURE_FRAME=/^companion_[a-z_]+\.mjs:\d{1,6}:\d{1,6}$/;
 const PROCESS_STARTED_AT=new Date(performance.timeOrigin).toISOString();
 export const personalRuntimeProcessStartedAt=PROCESS_STARTED_AT;
 let runtimeSpawner=spawn;
@@ -206,12 +210,18 @@ function acquireOwner(root,binding){
     return {token,started,sessionId:binding.sessionId,release};
   });
 }
-function cleanResult(result){
+export function cleanResult(result){
   if(!result||typeof result!=='object')return null;
+  const failureFrames=Array.isArray(result.failure_frames)
+    ?[...new Set(result.failure_frames.filter(frame=>typeof frame==='string'&&SAFE_FAILURE_FRAME.test(frame)))].slice(0,4):[];
   return {status:SAFE_RESULT.has(result.status)?result.status:'worker_failed',
     ...(safeReason(result.reason)?{reason:result.reason}:{}),
     ...(safeReason(result.failure_phase)?{failure_phase:result.failure_phase}:{}),
-    ...(safeReason(result.failure_code)?{failure_code:result.failure_code}:{})};
+    ...(safeReason(result.failure_operation)?{failure_operation:result.failure_operation}:{}),
+    ...(SAFE_FAILURE_CODES.has(result.failure_code)?{failure_code:result.failure_code}:{}),
+    ...(Number.isSafeInteger(result.sqlite_code)&&result.sqlite_code>=0&&result.sqlite_code<=65535
+      ?{sqlite_code:result.sqlite_code}:{}),
+    ...(failureFrames.length?{failure_frames:failureFrames}:{})};
 }
 function updateDescriptor(root,identity,changes){
   const previous=readJson(descriptorPath(root),16384)??{};
@@ -241,7 +251,8 @@ async function run(root){
     while(!runtimeStop()){
       current={...current,current_operation:'internal_runtime_start'};updateDescriptor(root,identity,current);
       const result=await runPrivateWorker({root,sessionId:binding.sessionId,maxSeconds:86400,maxMessages:1,
-        internalOnly:true,internalStopRequested:runtimeStop,onRuntimeStatus,skipInternalOwnerLock:true});
+        internalOnly:true,internalStopRequested:runtimeStop,onRuntimeStatus,skipInternalOwnerLock:true,
+        internalDeferredRunId:personalDeferredRunId(process.pid,identity.token)});
       current={...current,last_result:cleanResult(result),current_operation:null,
         reason:result?.status==='time_limit'?'scheduled_rotation':result?.status==='managed_stop'?'stop_requested':safeReason(result?.reason)};
       updateDescriptor(root,identity,current);

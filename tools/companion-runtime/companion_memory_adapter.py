@@ -8,14 +8,19 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable
 
 
 MAX_RECALL_BUDGET_CHARS = 32_000
+MIN_RECALL_BUDGET_CHARS = 512
 MAX_RECALL_QUERY_CHARS = 240
 MAX_AUTHORIZED_SCOPES = 64
+MAX_CONTEXT_USAGE_ITEMS = 3
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
 _LEARNING = None
 _LOAD_LOCK = threading.Lock()
 
@@ -39,7 +44,7 @@ def _learning_module():
 
 def dispatch_memory(root: str | Path, scope: dict[str, Any], operation: str,
                     payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Dispatch through the original learning API without reshaping its result."""
+    """Dispatch through the original API, preserving fields and adding its unified view."""
     if not isinstance(payload, (dict, type(None))):
         return {"status": "refused", "code": "invalid_input"}
     try:
@@ -48,7 +53,240 @@ def dispatch_memory(root: str | Path, scope: dict[str, Any], operation: str,
         _learning_module()._normalize_scope(scope)
     except Exception:
         return {"status": "refused", "code": "scope_invalid"}
-    return _learning_module().dispatch(Path(root), scope, operation, payload or {})
+    request_payload = dict(payload or {})
+    wants_memory_view = False
+    semantic_requested = request_payload.pop("semantic_recall", False)
+    if type(semantic_requested) is not bool or semantic_requested and operation != "context":
+        return {"status": "refused", "code": "invalid_input"}
+    request_id = None
+    if "request_id" in request_payload:
+        request_id = request_payload.pop("request_id")
+        if (operation != "context" or not isinstance(request_id, str)
+                or not _REQUEST_ID.fullmatch(request_id)):
+            return {"status": "refused", "code": "invalid_input"}
+    if operation == "context" and "memory_view" in request_payload:
+        flag = request_payload.pop("memory_view")
+        if type(flag) is not bool:
+            return {"status": "refused", "code": "invalid_input"}
+        wants_memory_view = flag
+    if request_id is not None and not wants_memory_view:
+        return {"status": "refused", "code": "invalid_input"}
+    response = _learning_module().dispatch(Path(root), scope, operation, request_payload)
+    query = request_payload.get("query") if operation == "context" else None
+    if (wants_memory_view and isinstance(query, str) and query.strip()
+            and response.get("status") in {"ok", "empty"}):
+        semantic_rank = None
+        semantic_status = "not_requested"
+        if semantic_requested:
+            import companion_growth_store as growth
+            if growth.SELF_GROWTH_RELEASED:
+                from companion_experience_classifier import rank_experiences
+                semantic_rank = rank_experiences
+                semantic_status = "available"
+            else:
+                semantic_status = "not_released"
+        # Keep the bounded trusted query candidates intact until retention can
+        # break equal-relevance ties. This does not change classifier input; its
+        # candidate pool remains bounded by companion_experience_query.
+        candidate_view_budget = MAX_RECALL_BUDGET_CHARS
+        view = recall_memory(Path(root), [scope], query[:MAX_RECALL_QUERY_CHARS],
+                             semantic_rank=semantic_rank, budget_chars=candidate_view_budget)
+        if semantic_rank is not None and not view.get("diagnostics", {}).get("errors"):
+            for item in view.get("items", []):
+                if isinstance(item, dict) and item.get("candidate_id"):
+                    item["retrieval"] = "semantic"
+                    item["semantic_reason"] = item.get("reason")
+        if semantic_rank is not None and view.get("diagnostics", {}).get("errors"):
+            # A semantic service failure must preserve usable ordinary recall.
+            view = recall_memory(Path(root), [scope], query[:MAX_RECALL_QUERY_CHARS],
+                                 budget_chars=candidate_view_budget)
+            semantic_status = "unavailable_lexical_fallback"
+        view = _attach_usage_view(Path(root), [scope], view, request_id=request_id,
+                                  query=query[:MAX_RECALL_QUERY_CHARS], budget_chars=3_000)
+        response = {**response, "memory_view": view, "semantic_recall_status": semantic_status}
+    return response
+
+
+def _memory_target(item: dict[str, Any]) -> tuple[str, str] | None:
+    kind = item.get("kind")
+    if kind == "slang" or item.get("entry_id"):
+        entry_id = item.get("entry_id")
+        return ("learning_entry", entry_id) if isinstance(entry_id, str) and entry_id else None
+    candidate_id = item.get("candidate_id")
+    if kind in {"event", "person"} and isinstance(candidate_id, str) and candidate_id:
+        return "experience_candidate", candidate_id
+    return None
+
+
+def _attach_usage_view(root: Path, scopes: list[dict[str, Any]], view: dict[str, Any], *,
+                       request_id: str | None, query: str, budget_chars: int) -> dict[str, Any]:
+    """Attach source-version refs and retention projections, then record only returned items."""
+    if not isinstance(view, dict) or not isinstance(view.get("items"), list):
+        return view
+    import companion_growth_store as growth
+    import companion_learning_usage as usage
+    import companion_memory_retention as retention
+
+    learning = _learning_module()
+    allowed = {learning._normalize_scope(scope)[0]: scope for scope in scopes}
+    diagnostics = dict(view.get("diagnostics") or {})
+    diagnostics["usage_tracking"] = {"status": "partial_error",
+                                      "request_id": request_id, "unique_target_count": 0,
+                                      "recorded_count": 0, "record_limit": MAX_CONTEXT_USAGE_ITEMS,
+                                      "record_error_count": 0, "errors": []}
+    prepared = []
+    conn = None
+    try:
+        conn = growth.open_growth_store(root)
+    except Exception as exc:
+        diagnostics["usage_tracking"]["errors"].append(type(exc).__name__)
+    unique_targets: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for original_index, source_item in enumerate(view["items"]):
+        if not isinstance(source_item, dict):
+            continue
+        item = dict(source_item)
+        resolved = None
+        target_pair = _memory_target(item)
+        refs = item.get("source_refs") if isinstance(item.get("source_refs"), list) else []
+        ref_scope_keys = {ref.get("scope_key") for ref in refs if isinstance(ref, dict)
+                          and isinstance(ref.get("scope_key"), str)}
+        item_scope_key = next(iter(ref_scope_keys)) if len(ref_scope_keys) == 1 else None
+        if item_scope_key is None and len(allowed) == 1:
+            item_scope_key = next(iter(allowed))
+        scope = allowed.get(item_scope_key)
+        try:
+            if conn is None or target_pair is None or scope is None or len(ref_scope_keys) > 1:
+                raise growth.GrowthStoreError("memory_target_scope_unavailable")
+            target_kind, target_id = target_pair
+            resolved = usage.resolve_target(conn, scope, target_kind, target_id)
+            if target_kind == "experience_candidate":
+                if (item.get("revision") is not None and item.get("revision") != resolved.get("revision")):
+                    raise growth.GrowthStoreError("experience_candidate_revision_mismatch")
+                matching_source = any(isinstance(ref, dict)
+                    and ref.get("scope_key") == item_scope_key
+                    and ref.get("source_hash") == resolved.get("source_hash")
+                    and (ref.get("event_id") is None or ref.get("event_id") == resolved.get("event_id"))
+                    for ref in refs)
+                if not matching_source:
+                    raise growth.GrowthStoreError("experience_candidate_source_mismatch")
+            typed_ref = {"target_kind": target_kind, "target_id": target_id,
+                         "target_version": resolved["target_version"]}
+            if request_id is not None:
+                typed_ref["request_id"] = request_id
+            item["memory_ref"] = typed_ref
+            projection = retention.assess_retention(conn, scope, target_kind=target_kind,
+                target_id=target_id, target_version=resolved["target_version"])
+            item["retention"] = {key: projection[key] for key in (
+                "schedule", "reason", "protected", "use_value", "applied_receipt_count", "last_applied_at")}
+            target_key = (item_scope_key, target_kind, target_id, resolved["target_version"])
+            item["usage_status"] = "not_requested" if request_id is None else "not_selected"
+            if target_key not in unique_targets:
+                unique_targets[target_key] = {"scope": scope, "target": resolved, "item": item}
+            else:
+                item["usage_duplicate_of"] = unique_targets[target_key]["item"].get("id")
+            lexical_rank = item.get("lexical_rank")
+            if isinstance(lexical_rank, (int, float)) and not isinstance(lexical_rank, bool):
+                relevance = (3, float(lexical_rank))
+            elif item.get("semantic_reason") or item.get("retrieval") == "semantic":
+                relevance = (4, -original_index)
+            elif target_kind == "learning_entry":
+                relevance = (3, float(learning._related(query, item.get("key", ""), item.get("meaning", ""))))
+            else:
+                text = " ".join(str(item.get(field, "")) for field in ("summary", "meaning", "key"))
+                relevance = (3, 1.0 if query.strip().casefold() in text.casefold() else 0.0)
+            schedule_weight = {"protected": 2.0, "long_term": 1.5, "active": 1.0,
+                               "sleep": 0.25, "historical_only": 0.0}.get(item["retention"]["schedule"], 0.0)
+            rank = (relevance[0], relevance[1], int(bool(item["retention"]["protected"])),
+                    schedule_weight, float(item["retention"]["use_value"] or 0.0), -original_index)
+            prepared.append((item, target_key, rank))
+        except Exception as exc:
+            item["memory_ref"] = None
+            item["retention"] = {"schedule": "unavailable", "reason": type(exc).__name__,
+                                 "protected": None, "use_value": None}
+            item["usage_status"] = "not_recorded" if request_id is not None else "not_requested"
+            diagnostics["usage_tracking"]["errors"].append(type(exc).__name__)
+            prepared.append((item, None, (0, 0, 0, 0, 0, -original_index)))
+
+    prepared.sort(key=lambda entry: entry[2], reverse=True)
+    diagnostics["usage_tracking"]["unique_target_count"] = len(unique_targets)
+    diagnostics["response_chars"] = 9999
+    result = {**view, "items": [item for item, _, _ in prepared], "diagnostics": diagnostics}
+    # Re-enforce the 3000-char whole-view budget after all metadata has been added.
+    while len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars and prepared:
+        removed, _target_key, _rank = prepared.pop()
+        result["items"] = [item for item, _, _ in prepared]
+        diagnostics["omitted_count"] = diagnostics.get("omitted_count", 0) + 1
+        if len(diagnostics.get("omitted_ids", [])) < 8:
+            diagnostics.setdefault("omitted_ids", []).append(removed.get("id"))
+        else:
+            diagnostics["omitted_ids_truncated"] = True
+        diagnostics["status"] = "budget_limited"
+        result["diagnostics"] = diagnostics
+    if len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars:
+        if conn is not None:
+            conn.close()
+        return {"items": [], "diagnostics": {"status": "budget_limited", "omitted_count": len(view["items"]),
+                                               "usage_tracking": {"status": "budget_limited"}}}
+
+    if request_id is not None and conn is not None:
+        selected = []
+        final_keys = {key for _item, key, _rank in prepared if key is not None}
+        selected_seen = set()
+        for _item, target_key, _rank in prepared:
+            if (target_key in final_keys and target_key not in selected_seen
+                    and len(selected) < MAX_CONTEXT_USAGE_ITEMS):
+                selected.append((target_key, unique_targets[target_key]))
+                selected_seen.add(target_key)
+        selected_keys = {key for key, _ in selected}
+        for item, target_key, _rank in prepared:
+            if target_key in selected_keys:
+                item["usage_status"] = "not_recorded"
+        # Reserve the largest status text before recording, so the committed view
+        # cannot drop an item after its prompt_assembled row has been written.
+        result["items"] = [item for item, _, _ in prepared]
+        if len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars:
+            while prepared and len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars:
+                removed, _target_key, _rank = prepared.pop()
+                result["items"] = [item for item, _, _ in prepared]
+                diagnostics["omitted_count"] = diagnostics.get("omitted_count", 0) + 1
+                if len(diagnostics.get("omitted_ids", [])) < 8:
+                    diagnostics.setdefault("omitted_ids", []).append(removed.get("id"))
+                else:
+                    diagnostics["omitted_ids_truncated"] = True
+                diagnostics["status"] = "budget_limited"
+        final_keys = {key for _item, key, _rank in prepared if key is not None}
+        diagnostics["usage_tracking"]["unique_target_count"] = len(final_keys)
+        recorded = 0
+        for target_key, data in selected:
+            if target_key not in final_keys:
+                continue
+            try:
+                receipt = usage.record_typed_context(conn, data["scope"],
+                    target_kind=data["target"]["target_kind"], target_id=data["target"]["target_id"],
+                    target_version=data["target"]["target_version"], request_id=request_id,
+                    stage="prompt_assembled")
+                status = receipt.get("status", "recorded")
+                if status == "recorded":
+                    recorded += 1
+            except Exception as exc:
+                status = "not_recorded"
+                diagnostics["usage_tracking"]["record_error_count"] += 1
+            for item, item_key, _rank in prepared:
+                if item_key == target_key:
+                    item["usage_status"] = status
+        diagnostics["usage_tracking"]["recorded_count"] = recorded
+        diagnostics["usage_tracking"]["status"] = "recorded" if not diagnostics["usage_tracking"]["record_error_count"] else "partial_error"
+        result["items"] = [item for item, _, _ in prepared]
+        result["diagnostics"] = diagnostics
+    if conn is not None:
+        conn.close()
+    if request_id is None:
+        diagnostics["usage_tracking"]["status"] = "not_requested"
+    elif conn is None:
+        diagnostics["usage_tracking"]["status"] = "unavailable"
+    diagnostics["response_chars"] = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    result["diagnostics"] = diagnostics
+    return result
 
 
 def _source_refs_from_entry(scope_key: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -131,6 +369,9 @@ def _relationship_items(learning, root: Path, scopes: list[dict[str, Any]],
                     "candidate_id": record.get("candidate_id"),
                     "entry_id": None,
                     "revision": interaction.get("revision"),
+                    "lexical_rank": record.get("lexical_rank"),
+                    "semantic_reason": record.get("semantic_reason"),
+                    "retrieval": record.get("retrieval"),
                     "attribution": {"speaker_id": actor_id, "about_actor_id": actor_id,
                                     "statement_kind": "direct"},
                     "source_refs": [{"scope_key": scope_key, "event_id": event_id,
@@ -193,7 +434,7 @@ def recall_memory(
         diagnostics.update({"status": "refused", "code": "query_invalid"})
         return {"items": [], "diagnostics": diagnostics}
     if (isinstance(budget_chars, bool) or not isinstance(budget_chars, int)
-            or not 1 <= budget_chars <= MAX_RECALL_BUDGET_CHARS):
+            or not MIN_RECALL_BUDGET_CHARS <= budget_chars <= MAX_RECALL_BUDGET_CHARS):
         diagnostics.update({"status": "refused", "code": "budget_invalid"})
         return {"items": [], "diagnostics": diagnostics}
 
@@ -258,14 +499,22 @@ def recall_memory(
 
     returned: list[dict[str, Any]] = []
     used_chars = 0
+    # Leave a bounded diagnostics reserve without cutting the candidate pool in
+    # half. At the default 3000-char public view this stays at 2400 item chars;
+    # the adapter may use its 32k candidate budget before final public trimming.
+    reserve = min(2_000, max(600, budget_chars // 16))
+    item_budget = max(0, budget_chars - reserve)
     for item in items:
         cost = _rendered_size(item)
-        if used_chars + cost <= budget_chars:
+        if used_chars + cost <= item_budget:
             returned.append(item)
             used_chars += cost
         else:
             diagnostics["omitted_count"] += 1
-            diagnostics["omitted_ids"].append(item.get("id"))
+            if len(diagnostics["omitted_ids"]) < 8:
+                diagnostics["omitted_ids"].append(item.get("id"))
+            else:
+                diagnostics["omitted_ids_truncated"] = True
     if diagnostics["errors"]:
         diagnostics["status"] = "partial_error"
     elif diagnostics["omitted_count"]:
@@ -274,4 +523,42 @@ def recall_memory(
         diagnostics["status"] = "no_match_in_authorized_scopes"
     diagnostics["returned_count"] = len(returned)
     diagnostics["used_chars"] = used_chars
-    return {"items": returned, "diagnostics": diagnostics}
+    result = {"items": returned, "diagnostics": diagnostics}
+    while len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars and returned:
+        removed = returned.pop()
+        used_chars -= _rendered_size(removed)
+        diagnostics["returned_count"] = len(returned)
+        diagnostics["used_chars"] = used_chars
+        diagnostics["omitted_count"] += 1
+        if len(diagnostics["omitted_ids"]) < 8:
+            diagnostics["omitted_ids"].append(removed.get("id"))
+        else:
+            diagnostics["omitted_ids_truncated"] = True
+        diagnostics["status"] = "budget_limited"
+    if len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars:
+        # Diagnostics are bounded by the caller-supplied scope count, but an
+        # unusually tiny direct budget still gets a concise truthful receipt.
+        diagnostics = {"status": diagnostics["status"], "omitted_count": diagnostics["omitted_count"],
+                       "reason": "budget_limited"}
+        result = {"items": returned, "diagnostics": diagnostics}
+    diagnostics["response_chars"] = len(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    if len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) > budget_chars:
+        # The minimum budget keeps even this final size field inside the limit.
+        diagnostics.pop("response_chars", None)
+    return result
+
+
+def main() -> int:
+    """Read/write one JSON request using companion_learning.py's CLI contract."""
+    try:
+        request = json.load(sys.stdin)
+        result = dispatch_memory(Path(request["root"]), request["scope"], request["operation"],
+                                 request.get("payload", {}))
+    except Exception:
+        result = {"status": "refused", "code": "invalid_request"}
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

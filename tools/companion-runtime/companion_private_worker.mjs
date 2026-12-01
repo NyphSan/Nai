@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import {readBrainPublicCharacter,readBrainOwnerInterest} from './companion_brain_character.mjs';
+import {readBrainPublicCharacter,readBrainOwnerInterest,readBrainOwnerWakeSelf} from './companion_brain_character.mjs';
 import {recordBrainOutcome} from './companion_brain_state.mjs';
 import {createDailyLearningRunner} from './companion_daily_learning.mjs';
 import {createWakeLearningRunner} from './companion_wake_learning.mjs';
+import {isPersonalTask,personalTaskOwner,questionFollowRequest,parseQuestionFollowRequest,personalResultSummary,personalTaskSnapshot} from './companion_personal_activity.mjs';
+import {recoverPersonalDeferredRunsFromStaleLocks} from './companion_personal_task_recovery.mjs';
 import {growthEnabled} from './companion_growth_episodes.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -22,7 +24,7 @@ import { AcceptedJobLedger, readPrivateEventJob, reconcileAcceptedFiles } from '
 import { readRecentPrivateHistory } from './companion_qq_history.mjs';
 import { decideParticipation, buildBoundedContext, evaluateBatchClose } from './companion_participation.mjs';
 import { recordVisibleDelivery, finalizeVisibleEpisode } from './companion_visible_delivery.mjs';
-import { createBoundCharacterActions, drawingRequestIntent, processCharacterTaskResult, recentCharacterTaskSnapshot, recentDrawingCandidates } from './companion_character_turn.mjs';
+import { createBoundCharacterActions, drawingRequestIntent, processCharacterTaskResult, recentCharacterTaskSnapshot, recentDrawingCandidates, PERSONAL_WAKE_ACTIVITY_ENABLED } from './companion_character_turn.mjs';
 import { collectSticker, resolveSticker, searchStickerChoices, stickerChoices } from './companion_sticker.mjs';
 import { bindStickerCollection } from './companion_sticker_collection.mjs';
 import { bindDrawingReferences } from './companion_drawing_references.mjs';
@@ -38,7 +40,7 @@ import { createLocalSemanticExperienceSelector } from './companion_experience_se
 import { createLocalExperienceRevisionSelector } from './companion_experience_revision.mjs';
 import { createWorkerActionBridge } from './companion_actor_action_bridge.mjs';
 import { safeAgentRunId, safeModelFailureFields } from './companion_error_boundary.mjs';
-import { characterConnectionFile, characterExecutionLifecycle } from './companion_character_config.mjs';
+import { characterConnectionFile, characterExecutionFinalizerEnabled } from './companion_character_config.mjs';
 import { createEpisodeFinalizer } from './companion_episode_finalizer.mjs';
 import { runEpisodeArchiveMaintenance } from './companion_episode_maintenance.mjs';
 import { DeferredTaskStore,deferredInputHash } from './companion_deferred_tasks.mjs';
@@ -344,7 +346,7 @@ function acquireLock(base, threadId, {lockName='worker.lock',role='qq_private_wo
   }
 }
 
-function reconcilePrivateDeferredOwners(base, scope, store) {
+function reconcilePrivateDeferredOwners(base, scope, store, ownsTask=()=>true) {
   const archives=fs.readdirSync(base).filter(name=>/^recovered-worker\.lock-[1-9]\d*-\d+\.json$/.test(name))
     .sort((a,b)=>Number(b.split('-').at(-1).slice(0,-5))-Number(a.split('-').at(-1).slice(0,-5))).slice(0,32);
   for(const name of archives){
@@ -357,7 +359,7 @@ function reconcilePrivateDeferredOwners(base, scope, store) {
           ||!name.startsWith(`recovered-worker.lock-${owner.pid}-`)
           ||!/^[a-f0-9-]{36}$/.test(owner.owner_token??'')
           ||owner.deferred_run_id!==`private-worker-${owner.pid}-${owner.owner_token}`)continue;
-      store.interruptRun(owner.deferred_run_id,{scope,confirmedStopped:true});
+      store.interruptRun(owner.deferred_run_id,{scope,confirmedStopped:true,ownsTask});
     }catch(error){
       process.stderr.write(`QQ_PRIVATE_DEFERRED_RECOVERY ${error?.name==='DeferredTaskError'?'ledger_refused':'archive_unavailable'}\n`);
     }
@@ -826,6 +828,11 @@ export async function runPrivateWorker({
   visibleDelivery = recordVisibleDelivery,
   taskRunners = null, taskResultSender = null,
   dailyMoodRandom = null, dailyRuleGenerator = null, dailyLearningRunnerFactory = null, wakeLearningRunnerFactory = null,
+  diaryRunnerFactory = null,
+  wakeCuriosityWriter = null,
+  wakeCuriosityRecovery = null,
+  wakeSelfReader = null,
+  enablePersonalActivity = PERSONAL_WAKE_ACTIVITY_ENABLED,
   growthRuntimeFactory = createGrowthRuntime,
   finalizeEpisode = finalizeVisibleEpisode,
   maintainEpisodeArchive = runEpisodeArchiveMaintenance,
@@ -838,6 +845,7 @@ export async function runPrivateWorker({
   internalStopRequested = () => false,
   onRuntimeStatus = () => {},
   skipInternalOwnerLock = false,
+  internalDeferredRunId = null,
 } = {}) {
   const started = validStart(rootPath, sessionId, maxSeconds, maxMessages,{internalOnly});
   if (started.status !== 'ready') return { status: started.status };
@@ -847,6 +855,7 @@ export async function runPrivateWorker({
   const moodProfile=eventFixtureRoot?path.resolve(eventFixtureRoot):root;
   const internalRuntimeStartedAt=internalOnly?clock():null;
   const internalOwner=readInternalEventsOwnership(root,sessionId);
+  const ownsDeferredTask=personalTaskOwner(internalOnly,internalOwner);
   const ownsInternalEvents=process.env.COMPANION_ACTOR_PROTOCOL==='2'
     &&(eventFixtureRoot?root.startsWith(moodProfile+path.sep)||root===moodProfile:path.basename(path.dirname(root))!=='private-routes')
     &&(internalOnly?internalOwner==='personal_runtime':internalOwner!=='personal_runtime'&&internalOwner!=='invalid');
@@ -873,8 +882,12 @@ export async function runPrivateWorker({
     nextInternalHeartbeatControlCheck=clock()+30_000;
     return internalHeartbeatControl;
   }
-  const moodActive=()=>ownsInternalEvents&&dailyMoodEnabled(moodProfile)
+  const personalInternalActive=()=>ownsInternalEvents
     &&(!internalOnly||heartbeatEnabled()&&internalHeartbeatControl.enabled&&!internalHeartbeatControl.paused);
+  const moodActive=()=>personalInternalActive()&&dailyMoodEnabled(moodProfile);
+  const diaryRuntimeEnabled=ownsInternalEvents&&(typeof diaryRunnerFactory==='function'||transportFactory===createProductionTransport);
+  const diaryActive=()=>diaryRuntimeEnabled&&personalInternalActive()&&!stopping&&!runStopRequested()
+    &&(!internalOnly||!internalStopRequested())&&configurationMatches();
   const heartbeatStartedAt=clock();
   let nextHeartbeatAt=heartbeatStartedAt+60_000;
   let heartbeatEvent=null;
@@ -932,7 +945,7 @@ export async function runPrivateWorker({
       return [{kind:'private',botId,peerId},qzone];
     }catch{return null;}
   }
-  const episodeFinalizer=createEpisodeFinalizer({root,sessionId,enabled:characterExecutionLifecycle(root)==='episode',finalize:finalizeEpisode,
+  const episodeFinalizer=createEpisodeFinalizer({root,sessionId,enabled:characterExecutionFinalizerEnabled(root),finalize:finalizeEpisode,
     maintain:args=>maintainEpisodeArchive({...args,surface:'owner'})});
   const learning=createLearningAdapter({root,sessionId,kind:'private',conversationId:initialConfig.qq.master_qq,
     botId:initialConfig.qq.bot_qq,pythonExecutable:PYTHON});
@@ -968,17 +981,24 @@ export async function runPrivateWorker({
     const source=args.task.input?.sourceTaskRef??'';
     const permitted=source.startsWith('mood-dice:')?moodActive():await heartbeatAllowed(source.slice(10));
     if(!permitted)return {kind:'text',text:'探索时段已结束。'};
-    return heartbeatExploreFn(root,['--heartbeat-action',kind,...(fresh?['--heartbeat-fresh']:[])],300_000).then(value=>{
+    const intent=enablePersonalActivity&&isPersonalTask(args.task)&&typeof args.task.input.request==='string'
+      ?Array.from(args.task.input.request).slice(0,400).join(''):null;
+    return heartbeatExploreFn(root,['--heartbeat-action',kind,...(fresh?['--heartbeat-fresh']:[]),
+      ...(intent?['--intent',intent]:[])],300_000).then(value=>{
       const safeStatus=typeof value?.status==='string'&&/^[a-z_]{1,40}$/.test(value.status)?value.status:'unavailable';
       const safeReason=typeof value?.reason==='string'&&/^[a-z_]{1,60}$/.test(value.reason)?value.reason:null;
-      const experience=typeof value?.id==='string'&&/^nai-explore-[a-f0-9]{32}$/.test(value.id)?value.id:null;
+      const experienceId=value?.experience_id??value?.id;
+      const experience=typeof experienceId==='string'&&/^nai-explore-[a-f0-9]{32}$/.test(experienceId)?experienceId:null;
       const considered=Number.isSafeInteger(value?.interest_revision_considered)&&value.interest_revision_considered>0
         ?value.interest_revision_considered:null;
       const used=considered!==null&&value?.interest_revision_used===considered?considered:null;
       return {kind:'text',text:JSON.stringify({exploration:kind,status:safeStatus,...(safeReason?{reason:safeReason}:{}),
         ...(experience?{experience_id:experience}:{}),
         ...(considered!==null?{interest_revision_considered:considered}:{}),
-        ...(used!==null?{interest_revision_used:used}:{})})};
+        ...(used!==null?{interest_revision_used:used}:{}),
+        ...(typeof value?.result_verified==='boolean'?{result_verified:value.result_verified}:{}),
+        ...Object.fromEntries(['summary','source','source_sha256','source_fact_excerpt','feeling','follow_up_interest','understanding','remaining_unknown'].flatMap(key=>
+          typeof value?.[key]==='string'?[[key,Array.from(value[key]).slice(0,key==='source'?1000:400).join('')]]:[]))})};
     });
   }
   const userStopPath = path.join(root, USER_STOP_FILE);
@@ -1033,7 +1053,9 @@ export async function runPrivateWorker({
   const brainOutcome=payload=>{try{return recordBrainOutcome(store.ledger.db,{...payload,scope:{channel:'private',session_id:sessionId,conversation_id:initialConfig.qq.master_qq}});}catch{brainRecordErrors++;return null;}};
   let workerLease;
   try { workerLease = internalOnly
-    ? skipInternalOwnerLock?{release:()=>{},deferredRunId:`personal-runtime-${process.pid}`}
+    ? skipInternalOwnerLock?{release:()=>{},deferredRunId:typeof internalDeferredRunId==='string'
+        &&/^personal-runtime-[1-9][0-9]*-[a-f0-9-]{32,64}$/.test(internalDeferredRunId)
+        ?internalDeferredRunId:`personal-runtime-${process.pid}`}
       :acquireLock(path.join(root,'persona-runtime'),sessionId,{lockName:'owner.lock',role:'nai_personal_runtime_internal_owner'})
     : acquireLock(store.base, sessionId,{internalOwner}); }
   catch (error) { store.ledger.close(); throw error; }
@@ -1063,7 +1085,9 @@ export async function runPrivateWorker({
     const current=()=>epoch===taskEpoch&&!stopping&&!runStopRequested()&&configurationMatches();
     const scope=()=>({...currentCharacterTaskScope(),paused:!current()});
     characterTaskStore=new DeferredTaskStore(file);
-    if(!internalOnly)reconcilePrivateDeferredOwners(store.base,scope(),characterTaskStore);
+    if(!internalOnly)reconcilePrivateDeferredOwners(store.base,scope(),characterTaskStore,ownsDeferredTask);
+    else if(enablePersonalActivity)recoverPersonalDeferredRunsFromStaleLocks({profileRoot:moodProfile,sessionId,
+      scope:scope(),store:characterTaskStore});
     if(ownerCodexEnabled)codexRecovery=recoverCodexTasks({store:characterTaskStore,scope:scope(),
       ownerId:initialConfig.qq.master_qq,readExecution:({taskId})=>readCodexExecution({root,taskId})}).then(report=>{
         for(const taskId of [...report.recoveredTaskIds,...report.waitingOwnerTaskIds])
@@ -1072,7 +1096,17 @@ export async function runPrivateWorker({
       }).catch(()=>({status:'recovery_unavailable'}));
     const {drawing,...otherRunners}=resolvedTaskRunners;
     const registry=createCapabilityRegistry({legacyCapabilities:{...otherRunners,...(heartbeatOptIn?Object.fromEntries(Object.entries(heartbeatExploration)
-      .map(([name,kind])=>[name,args=>runHeartbeatExploration(kind,args,name.endsWith('_fresh'))])):{})}});
+      .map(([name,kind])=>[name,args=>runHeartbeatExploration(kind,args,name.endsWith('_fresh'))])):{}),
+      ...(enablePersonalActivity&&ownsInternalEvents?{question_follow:async args=>{
+        const plan=parseQuestionFollowRequest(args.task);
+        if(!current()||!moodActive()||!growthEnabled(root))return {kind:'outcome',outcome:'refused',
+          code:'personal_read_paused',summary:'阅读已暂停，本次未开始。',effect_certainty:'not_started'};
+        const value=await runJsonCommand(PYTHON,['-X','utf8','-B',path.join(PACKAGE_DIR,'companion_wake_learning.py'),
+          '--root',root,'--profile-root',moodProfile,'--scope',JSON.stringify(learning.scope),
+          '--trigger-id',plan.wake_event_id,'--question-id',plan.question_id,
+          '--question-revision',String(plan.question_revision),'--summary-only'],300000);
+        return {kind:'text',text:JSON.stringify(value)};
+      }}:{})}});
     if(drawingPlugin)registry.register(drawingPlugin);
     else if(drawing)registry.register({id:'nai-drawing',version:'1',capabilities:{drawing}});
     let autonomousStore;
@@ -1131,9 +1165,9 @@ export async function runPrivateWorker({
       if(primary?.state==='unknown')return {status:'unknown',send_state:'unconfirmed',deliveries:statuses};
       return {status:'rejected',send_state:'rejected',reason:primary?.reason??'private_send_not_started',deliveries:statuses};
     }
-    characterTasks=createCharacterTaskRuntime({store:characterTaskStore,scope,current:()=>current()&&(ownerRepairEnabled||heartbeatOptIn||taskRunners!==null||privateDrawingAuthorized(initialConfig)),
+    characterTasks=createCharacterTaskRuntime({store:characterTaskStore,scope,ownsTask:ownsDeferredTask,current:()=>current()&&(ownerRepairEnabled||heartbeatOptIn||taskRunners!==null||privateDrawingAuthorized(initialConfig)),
       registry,allowCapability:id=>capabilityPluginStatus(root,id)==='enabled',onResultReady:task=>{
-        try{eventTurns?.admitResult(task);}catch(error){if(!stopOnDispatchFailure(error))throw error;}
+        if(ownsDeferredTask(task))try{eventTurns?.admitResult(task);}catch(error){if(!stopOnDispatchFailure(error))throw error;}
       },
       runId:workerLease.deferredRunId,
       resumeDelivery:async({task,result,deliveryId})=>{
@@ -1159,6 +1193,9 @@ export async function runPrivateWorker({
        if(args.task.input?.capability==='codex_engineering')return codexResultDelivery
          ?codexResultDelivery(args):{status:'refused',role_consumed:false};
        const input=args.task.input??{};
+       const personal=enablePersonalActivity&&isPersonalTask(args.task);
+       const personalSelf=personal&&ownsInternalEvents&&(wakeSelfReader||modelGenerator===generateReply)
+         ?(wakeSelfReader??readBrainOwnerWakeSelf)(moodProfile,{...learning.scope},{python:PYTHON,situation:'personal activity result'}):null;
        const autonomous=input.autonomousCreation?.kind==='mood_drawing';
        const artifactBinding={taskId:args.task.taskId,artifactSha256:args.resultHash};
        if(autonomous){
@@ -1170,7 +1207,14 @@ export async function runPrivateWorker({
        const choices=input.capability==='heartbeat'&&Array.isArray(input.exploration)
          ?input.exploration.filter(name=>Object.hasOwn(heartbeatExploration,name)):[];
        const pastMethods=autonomous?[]:await recallTaskMethod(learning,args.task);
-       const receipt=await processCharacterTaskResult({publicCharacter:publicBrainCharacter(),recordBrainOutcome:brainOutcome,delivery:args,scene:{channel:'private',session_id:sessionId,peer_id:initialConfig.qq.master_qq,own_interests:ownBrainInterests(),
+       const receipt=await processCharacterTaskResult({publicCharacter:publicBrainCharacter(),recordBrainOutcome:brainOutcome,delivery:args,
+        personalActivityResult:personal,personalNextCapabilities:personal?characterTasks.availableTasks:[],
+        deferredDelivery:personal&&internalOnly,
+        scene:{channel:'private',session_id:sessionId,peer_id:initialConfig.qq.master_qq,own_interests:ownBrainInterests(),
+        ...(personalSelf?{wake_self:{...personalSelf,personal_tasks:personalTaskSnapshot(characterTaskStore,store.ledger.db,scope())}}:{}),
+        ...(personal?{personal_activity_result:{event_id:input.sourceTaskRef,task_id:args.task.taskId,
+          result_id:args.task.resultId,result_hash:args.resultHash,summary:personalResultSummary(args.result)},
+          personal_sharing:'结果由奈本人先阅读。是否向QQ分享另作选择；当前通道仅可暂存文字，本地图片不自动外发。'}:{}),
         ...(pastMethods.length?{own_prior_tool_experiences:pastMethods}:{}),
         messages:recentEpisode({currentSourceId:`task-result:${args.task.taskId}`}).messages,
         tasks:recentCharacterTaskSnapshot({store:characterTaskStore,scope:scope(),limit:5})},current,
@@ -1184,6 +1228,13 @@ export async function runPrivateWorker({
         generate:({messages,agentTaskRef,actions,taskResultImage})=>modelGenerator(root,sessionId,messages.at(-1).content,messages.slice(0,-1),'not_attempted',agentTaskRef,actions,
           {...(taskResultImage?{taskResultImage}:{}),...(autonomous?{publicCreation:true}:{})}),
         sendResult:async(text,result,actionId)=>{
+          if(personal&&internalOnly){
+            if(result.kind==='file')return {status:'refused',send_state:'not_started',reason:'personal_artifact_local_only'};
+            const event=readPersonalWakeEvent(input.sourceTaskRef);
+            if(!event)return {status:'refused',send_state:'not_started',reason:'personal_event_unverified'};
+            return queuePersonalReply({sessionId,peerId:initialConfig.qq.master_qq,event,
+              eventId:input.sourceTaskRef,actionId,text,clock,canSend:await moodSendAllowed(),outbox:getPersonalOutbox()});
+          }
           if(autonomous){
             if(result.kind!=='file')return {status:'rejected',send_state:'not_started',reason:'artwork_unavailable'};
             deliveryStore().approve({...artifactBinding,text});
@@ -1287,7 +1338,7 @@ export async function runPrivateWorker({
     let internalLearning={status:'disabled'};
     try{
       const settings=JSON.parse(fs.readFileSync(path.join(root,'config.json'),'utf8').replace(/^\uFEFF/,''));
-      if(wakeLearningRunner&&growthEnabled(root)&&settings.daily_learning_enabled!==false){
+      if(!enablePersonalActivity&&wakeLearningRunner&&growthEnabled(root)&&settings.daily_learning_enabled!==false){
         const prior=wakeLearningRunner.snapshot();
         internalLearning=dailyLearningRunner?.busy()
           ?{...prior,status:'waiting',reason:'daily_read_in_progress'}
@@ -1301,10 +1352,15 @@ export async function runPrivateWorker({
     try{wakeGrowth=await growth.context(String(focus).slice(0,500),initialConfig.qq.master_qq,`wake:${event.eventId}`);}catch{}
     const scope=currentCharacterTaskScope();
     const taskRef=event.diceId;
+    const wakeSelf=ownsInternalEvents&&(wakeSelfReader||ownerRepairEnabled&&modelGenerator===generateReply)
+      ?(wakeSelfReader??readBrainOwnerWakeSelf)(moodProfile,{...scope,personaId:'wakaba_mutsumi'},{python:PYTHON,situation:'personal mood wake'})
+      :null;
     const sendAllowed=await moodSendAllowed();
     let availability={};
     try{availability=await heartbeatExploreFn(root,['--heartbeat-status'],5000);}catch{}
     const choices=Object.keys(heartbeatExploration).filter(name=>availability[heartbeatExploration[name]]===true);
+    if(enablePersonalActivity&&wakeSelf?.questions?.items?.some(row=>['open','partial'].includes(row.state))
+        &&growthEnabled(root))choices.push('question_follow');
     const targets=autonomousTargets();
     const canDraw=targets&&privateDrawingAuthorized(initialConfig)&&getCharacterTasks()?.availableTasks.includes('drawing');
     const qzoneProvider=canDraw&&targets.some(target=>target.kind==='qzone'&&target.visibility)
@@ -1316,15 +1372,25 @@ export async function runPrivateWorker({
         eventId:event.eventId,requestId:event.eventId,sessionId,conversationKind:'private',conversationId:scope.conversationId,
         result:{kind:'text',text:'今日规则选中的主动机会'}},
       scene:{channel:'private',session_id:sessionId,peer_id:scope.conversationId,own_interests:ownBrainInterests(),messages:recentMessages,
+        ...(wakeSelf?{wake_self:{...wakeSelf,personal_tasks:personalTaskSnapshot(characterTaskStore,store.ledger.db,scope)}}:{}),
         internal_learning:internalLearning,...(wakeGrowth.items.length?{own_growth:wakeGrowth.items}:{}),
         ...(sendAllowed?{}:{outbound_guidance:internalOnly?'主动表达可暂存到QQ待发送项；本进程不连接QQ，只做内部选择。':'当前没有外发机会。可以思考或安静收尾。'})},
+      enableWakeSelfActivity:enablePersonalActivity,
       retainWakeHistory:true,wakeContext:{point:event.point,reason:event.outcome,local_date:event.localDate,before:event.beforeMood,after:event.afterMood,
         current:state?.currentMood??event.afterMood,can_send:sendAllowed},current:active,
-      ...(choices.length?{heartbeatActions:{availableTasks:choices,start:args=>active()
-        ?getCharacterTasks()?.start({capability:args.capability,request:args.request,sourceTaskRef:event.eventId,actionId:args.actionId,
+      ...(choices.length?{heartbeatActions:{availableTasks:choices,start:args=>{
+        if(!active())return {status:'refused'};
+        let request=args.request;
+        if(args.capability==='question_follow'){
+          try{request=questionFollowRequest({wakePlan:args.wakePlan,wakeSelf,eventId:event.eventId});}
+          catch{return {status:'refused',reason:'question_selection_unverified'};}
+        }else if(enablePersonalActivity&&Object.hasOwn(heartbeatExploration,args.capability)){
+          request=typeof args.wakePlan?.focus==='string'?args.wakePlan.focus:args.request;
+        }
+        return getCharacterTasks()?.start({capability:args.capability,request,sourceTaskRef:event.eventId,actionId:args.actionId,
           ...(args.capability==='drawing'?{drawingIntent:'new',autonomousCreation:{kind:'mood_drawing',source:'original_only',targets,
-            qzonePluginVersion:qzoneProvider?.version??null}}:{})})
-        :{status:'refused'}}}:{}),
+            qzonePluginVersion:qzoneProvider?.version??null}}:{})});
+      }}}:{}),
       verifyRun:(ref,runId)=>{try{return !!store.ledger.db.prepare("SELECT 1 FROM visible_agent_runs WHERE source='qq_private' AND route='owner' AND task_ref=? AND run_id=? AND status='running'").get(ref,runId);}catch{return false;}},
       generate:({messages,agentTaskRef,actions})=>modelGenerator(root,sessionId,messages.at(-1).content,[],'not_attempted',agentTaskRef,actions,
         canDraw?{publicCreation:true}:{}),
@@ -1380,6 +1446,16 @@ export async function runPrivateWorker({
     personalOutboxDb=new DatabaseSync(file);personalOutboxDb.exec('PRAGMA busy_timeout=5000');
     personalOutbox=createCompanionPersonalRuntimeOutbox(personalOutboxDb);return personalOutbox;
   }
+  function readPersonalWakeEvent(eventId){
+    let db;
+    try{
+      db=new DatabaseSync(path.join(moodProfile,'qq-worker-state','companion-events.sqlite'),{readOnly:true});
+      const row=db.prepare(`SELECT d.local_date,d.slot_id FROM companion_mood_dice d
+        JOIN companion_event_fifo e ON e.event_id=d.event_id WHERE d.event_id=? AND d.persona_id='nai'
+        AND e.kind='mood_wake' AND e.scope=?`).get(eventId,internalEpisodeScope);
+      return row?{localDate:row.local_date,slotId:row.slot_id}:null;
+    }catch{return null;}finally{db?.close();}
+  }
   function queuePersonalReply({sessionId:scopeSession,peerId,event,eventId,actionId,text,clock:now,canSend,outbox}){
     if(!canSend)return {status:'refused',send_state:'not_started',reason:'mood_outbound_not_allowed'};
     const localDate=event?.localDate;
@@ -1426,10 +1502,22 @@ export async function runPrivateWorker({
     ?(dailyLearningRunnerFactory??createDailyLearningRunner)({root,scope:learning.scope,profileRoot:moodProfile,python:PYTHON,clock:()=>new Date(clock())}):null;
   let nextDailyLearningAt=clock()+60_000,dailyLearningChecking=false;
   let internalEventOperation=null;
+  let diaryRunner=null;
+  async function runDiaryDay(event){
+    if(!diaryActive())return {status:'disabled',code:'personal_runtime_not_active'};
+    internalEventOperation='diary_daily';reportInternalOperation();
+    try{
+      const factory=diaryRunnerFactory??(await import('./companion_diary.mjs')).createCompanionDiaryRunner;
+      diaryRunner??=factory({python:PYTHON,script:path.join(PACKAGE_DIR,'companion_diary.py'),root,sessionId,timeoutMs:240_000});
+      if(!diaryActive())return {status:'disabled',code:'personal_runtime_not_active'};
+      return await diaryRunner.run(event);
+    }catch{return {status:'failed',code:'diary_execution_failed'};}
+    finally{internalEventOperation=null;reportInternalOperation();}
+  }
   function reportInternalOperation(){
     if(!internalOnly)return;
     const operation=internalEventOperation??(dailyLearningChecking||dailyLearningRunner?.busy()?'daily_learning'
-      :wakeLearningRunner?.busy()?'wake_learning':null);
+      :wakeLearningRunner?.busy()?'wake_learning':enablePersonalActivity&&characterTasks?.busy?'personal_activity':null);
     onRuntimeStatus({current_operation:operation});
   }
   function pulseDailyLearning(){
@@ -1450,7 +1538,7 @@ export async function runPrivateWorker({
   }
   let moodTimer;
   function tickDailyMood(){
-    if(!eventTurns||!internalTurns||!moodActive()||stopping||runStopRequested()||internalOnly&&internalStopRequested()
+    if(!eventTurns||!internalTurns||!(moodActive()||diaryActive())||stopping||runStopRequested()||internalOnly&&internalStopRequested()
         ||!configurationMatches())return;
       try{
         const schedule=internalTurns.tick();
@@ -1478,16 +1566,30 @@ export async function runPrivateWorker({
   }
   function ensureEventTurns(){
     if(eventTurns)return eventTurns;
-    eventTurns=openEventTurns({root,fixtureRoot:eventFixtureRoot,scope:internalOnly?internalEpisodeScope:episodeScope,readJob:key=>readPrivateEventJob(store,key),
+    eventTurns=openEventTurns({root,fixtureRoot:eventFixtureRoot,scope:internalOnly?internalEpisodeScope:episodeScope,
+      ownsTask:ownsDeferredTask,readJob:key=>internalOnly?null:readPrivateEventJob(store,key),
       onInternalSettled:event=>{
         if(internalOnly){
-          const kind=['mood_daily','mood_wake','appearance_recognition','appearance_result','growth'].includes(event?.kind)?event.kind:'internal';
+          const kind=['mood_daily','mood_wake','diary_daily','appearance_recognition','appearance_result','growth'].includes(event?.kind)?event.kind:'internal';
           const executionState=typeof event?.execution_state==='string'&&/^[a-z_]{1,48}$/.test(event.execution_state)?event.execution_state:'unknown';
           const sendState=['accepted','unknown','rejected','not_started'].includes(event?.send_state)?event.send_state:'not_started';
           onRuntimeStatus({last_result:{status:'settled',kind,execution_state:executionState,send_state:sendState}});
         }
         const runId=safeAgentRunId(event?.run_id);
-        if(runId&&event.kind==='mood_wake'&&event.state==='settled'&&event.execution_state==='completed')void episodeFinalizer.request(runId);
+        if(runId&&event.kind==='mood_wake'&&event.state==='settled'&&event.execution_state==='completed'){
+          void episodeFinalizer.request(runId);
+          // A decision becomes a durable question only after the original FIFO
+          // has committed its run binding. The helper independently verifies it.
+          if(ownsInternalEvents&&(wakeCuriosityWriter||enablePersonalActivity&&modelGenerator===generateReply)){
+            const payload={profile_root:moodProfile,scope:{...learning.scope},event_id:event.event_id};
+            const write=wakeCuriosityWriter??(input=>runJsonCommand(PYTHON,
+              ['-X','utf8','-B',path.join(PACKAGE_DIR,'companion_wake_question.py'),'--payload',JSON.stringify(input)],15000));
+            finishTask(Promise.resolve().then(()=>write(payload)).then(result=>{
+              if(!['recorded','no_curiosity','already_recorded'].includes(result?.status))
+                onRuntimeStatus({reason:'wake_curiosity_save_failed'});
+            }).catch(()=>onRuntimeStatus({reason:'wake_curiosity_save_failed'})));
+          }
+        }
       },
       readTask:id=>{try{getCharacterTasks();return characterTaskStore?.status(id,{scope:currentCharacterTaskScope()});}catch{return null;}},
       current:()=>!stopping&&clock()<deadline&&!runStopRequested()&&configurationMatches(),
@@ -1495,13 +1597,14 @@ export async function runPrivateWorker({
         applyGrowthMood=conversationMoodWriter(db,profile,clock);
         if(ownsInternalEvents)internalTurns=createOwnerInternalTurns({db,profile,clock,randomInt:dailyMoodRandom,
           generateRules:dailyRuleGenerator??(input=>runInternalModelJson(PYTHON,ruleScript,input,45000)),wake:runMoodWake,
+          diaryEnabled:diaryActive,diaryDay:runDiaryDay,
           minEventCreatedAt:internalRuntimeStartedAt,
           recognize:recognizeAppearance,interruptRecognition:interruptAppearance,publishResult:()=>{
             try{eventTurns?.registerInternal();}catch(error){if(!stopOnDispatchFailure(error))throw error;}
           }});
         return combineInternalTurns(internalTurns,ownsInternalEvents?growth:null);
       }});
-    if(!internalOnly)eventTurns?.recover();
+    if(!internalOnly||enablePersonalActivity)eventTurns?.recover();
     return eventTurns;
   }
   function requestStoredEpisodeFinalization(key){
@@ -1513,7 +1616,22 @@ export async function runPrivateWorker({
   const deadline = clock() + maxSeconds * 1000;
   const pendingTasks = new Set();
   let nextEpisodeMaintenanceAt=clock()+30000;
+  let nextCuriosityRecoveryAt=clock(),curiosityRecoveryBusy=false;
   const finishTask = task => { pendingTasks.add(task); task.finally(() => pendingTasks.delete(task)); };
+  function recoverStoredCuriosity(){
+    if(!ownsInternalEvents||!enablePersonalActivity||curiosityRecoveryBusy||clock()<nextCuriosityRecoveryAt
+      ||stopping||runStopRequested()||!moodActive())return;
+    if(!wakeCuriosityRecovery&&modelGenerator!==generateReply)return;
+    nextCuriosityRecoveryAt=clock()+60000;curiosityRecoveryBusy=true;
+    const recover=wakeCuriosityRecovery??(input=>runJsonCommand(PYTHON,
+      ['-X','utf8','-B',path.join(PACKAGE_DIR,'companion_wake_question.py'),'--recover','--payload',JSON.stringify(input)],15000));
+    finishTask(Promise.resolve().then(()=>recover({profile_root:moodProfile,scope:{...learning.scope}}))
+      .then(result=>{if(['failed','unavailable','refused'].includes(result?.status)||!result?.status
+          ||Number(result?.failed_count)>0||Number(result?.refused_count)>0)
+        onRuntimeStatus({reason:'wake_curiosity_recovery_failed'});})
+      .catch(()=>onRuntimeStatus({reason:'wake_curiosity_recovery_failed'}))
+      .finally(()=>{curiosityRecoveryBusy=false;}));
+  }
 
   async function processMessage({ id, text = null, fixedReply = null, controlPromise = null, controlAction = null, epochAtEnqueue = epoch }, queuedEvent) {
     if (stopping || runStopRequested() || !configurationMatches()) return;
@@ -1958,7 +2076,7 @@ export async function runPrivateWorker({
             ...(repairRequested?{engineering_repair_usage:'主人明确要求修复奈的功能故障。可用engineering_repair提交原故障；修复由有界工程执行器异步诊断/修改/复测，结果仍回当前会话。提交不等于已修复；不把绘画修改或纯讨论派成工程任务。'}:{}),
             stickers:stickerChoices(root,sessionId),
             tasks:characterTaskStore?recentCharacterTaskSnapshot({store:characterTaskStore,scope:currentCharacterTaskScope(),limit:5}):[],media:mediaStatuses},
-          memory:args=>learning.memory(args,{speakerId:job.sender_id}),
+          memory:args=>learning.memory(args,{speakerId:job.sender_id,requestId:key}),
           findStickers:query=>searchStickerChoices(root,sessionId,query),
           findAttachments:query=>findAttachmentsForRole(root,
             {sessionId,kind:'private',conversationId:initialConfig.qq.master_qq,botId:initialConfig.qq.bot_qq},query),
@@ -2467,7 +2585,7 @@ function persistIncoming(id, text, { controlAction = null, controlReply = null, 
     } catch (error) { if(error instanceof EventDispatchError)throw error; }
     }
     failurePhase = 'queue_reconcile';
-    if(!internalOnly)eventTurns?.reconcileQueued();
+    if(!internalOnly||enablePersonalActivity)eventTurns?.reconcileQueued();
     while (!stopping && clock() < deadline && !runStopRequested()&&(!internalOnly||!internalStopRequested())) {
       if(internalOnly){
         if(clock()>=nextInternalHeartbeatControlCheck)await refreshInternalHeartbeatControl();
@@ -2476,9 +2594,10 @@ function persistIncoming(id, text, { controlAction = null, controlReply = null, 
         onRuntimeStatus({last_tick_at:new Date(clock()).toISOString(),next_tick_at:new Date(clock()+1000).toISOString(),
           next_slot_at:moodActive()&&Number.isFinite(moodHeartbeatNextSlot)?new Date(moodHeartbeatNextSlot).toISOString():null,
           current_operation:internalEventOperation??(dailyLearningChecking||dailyLearningRunner?.busy()?'daily_learning'
-            :wakeLearningRunner?.busy()?'wake_learning':null),reason:moodReason});
+            :wakeLearningRunner?.busy()?'wake_learning':enablePersonalActivity&&characterTasks?.busy?'personal_activity':null),reason:moodReason});
       }
       failurePhase = 'worker_tick';
+      recoverStoredCuriosity();
       if(ownsInternalEvents&&!moodActive()&&heartbeatOptIn&&clock()>=nextHeartbeatAt){
         nextHeartbeatAt=clock()+60_000;
         const scheduled=chain.then(scheduleHeartbeat);
@@ -2496,7 +2615,7 @@ function persistIncoming(id, text, { controlAction = null, controlReply = null, 
         finally{if(internalOnly){internalEventOperation=null;reportInternalOperation();}}
       }
       if(internalOnly)pulseDailyLearning();
-      if(!internalOnly&&getCharacterTasks()){
+      if((!internalOnly||enablePersonalActivity)&&getCharacterTasks()){
         failurePhase = 'task_result_dispatch';
         const resultTurn=chain.then(()=>{ensureEventTurns()?.reconcileQueued();return getCharacterTasks().drain(eventTurns?.resultHooks());});
         chain=resultTurn.catch(()=>{});await resultTurn;

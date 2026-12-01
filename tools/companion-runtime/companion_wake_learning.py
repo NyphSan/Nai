@@ -190,9 +190,86 @@ def _owner_binding_current(profile_root, owner_scope):
         return False
 
 
+def safe_result_summary(value):
+    """Return a bounded, safe description of the actual selected-read result."""
+    if not isinstance(value, dict):
+        return {"status": "failed", "result_verified": False}
+    result = value.get("result") if isinstance(value.get("result"), dict) else {}
+    summary = {}
+    status = value.get("status")
+    if isinstance(status, str) and status in {"completed", "failed", "no_work", "paused", "superseded"}:
+        summary["status"] = status
+    action_kind = value.get("action_kind", result.get("action_kind"))
+    if isinstance(action_kind, str) and action_kind in {
+            "public_read", "link_discovery", "question_clue_review", "question_revisit"}:
+        summary["action_kind"] = action_kind
+    agenda_id = value.get("agenda_id")
+    if isinstance(agenda_id, str) and re.fullmatch(r"[a-f0-9]{32}", agenda_id):
+        summary["agenda_id"] = agenda_id
+    qid = result.get("question_id", value.get("question_id"))
+    revision = result.get("question_revision", value.get("question_revision"))
+    if isinstance(qid, str) and re.fullmatch(r"[a-f0-9]{32}", qid):
+        summary["question_id"] = qid
+    if type(revision) is int and revision > 0:
+        summary["question_revision"] = revision
+    source = result.get("source", value.get("source"))
+    if isinstance(source, str) and len(source) <= 180:
+        try:
+            parsed = urlsplit(source)
+            if (parsed.scheme.lower() == "https" and parsed.hostname
+                    and not parsed.username and not parsed.password and not parsed.fragment):
+                summary["source"] = source
+        except ValueError:
+            pass
+    for key, source_key in (("understanding", "understanding"), ("finding", "question_finding"),
+                            ("remaining_unknown", "remaining_unknown"), ("reason", "reason")):
+        text = result.get(source_key, value.get(source_key))
+        if isinstance(text, str) and text.strip():
+            summary[key] = text.strip()[:400]
+    question_progress = result.get("question_progress", value.get("question_progress"))
+    if isinstance(question_progress, str):
+        summary["question_progress"] = question_progress
+    summary["result_verified"] = bool(
+        status == "completed" and result.get("status") in {"learned", "no_learning", "source_unreadable"}
+        and isinstance(summary.get("agenda_id"), str))
+    source_hash = result.get("source_sha256", value.get("source_sha256"))
+    if isinstance(source_hash, str) and re.fullmatch(r"[a-f0-9]{64}", source_hash):
+        summary["source_sha256"] = source_hash
+    if isinstance(value.get("summary"), str) and value["summary"].strip():
+        summary["summary"] = value["summary"].strip()[:400]
+    encoded = json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded) > 4000:
+        for key in ("remaining_unknown", "finding", "understanding", "reason"):
+            if key in summary:
+                summary[key] = summary[key][:200]
+    return summary
+
+
+def safe_exploration_summary(value):
+    """Project the verified current heartbeat choice for the Deferred handler."""
+    if not isinstance(value, dict):
+        return {"status": "failed", "result_verified": False}
+    output = {}
+    status = value.get("status")
+    if isinstance(status, str) and status in {"recorded", "stopped", "not_retained", "unavailable"}:
+        output["status"] = status
+    if isinstance(value.get("experience_id"), str):
+        output["experience_id"] = value["experience_id"]
+    output["result_verified"] = value.get("result_verified") is True
+    for key, limit in (("source", 1000), ("source_sha256", 64), ("source_fact_excerpt", 400),
+                       ("feeling", 240), ("follow_up_interest", 400), ("reason", 80)):
+        item = value.get(key)
+        if isinstance(item, str) and item.strip():
+            output[key] = item.strip()[:limit]
+    output["exploration"] = {key: output[key] for key in (
+        "experience_id", "result_verified", "source", "source_sha256", "source_fact_excerpt",
+        "feeling", "follow_up_interest") if key in output}
+    return output
+
+
 def run(root, scope, *, now=None, reader=None, decider=None, profile_root=None,
         require_brain_decision=True, trigger_id=None, questions_only=False, bound_guard=None,
-        revisit_only=False, allow_revisit=True):
+        revisit_only=False, allow_revisit=True, question_id=None, question_revision=None):
     import companion_learning_agenda as agenda
     import companion_daily_learning as daily
     instant = now or datetime.now(timezone.utc)
@@ -211,7 +288,22 @@ def run(root, scope, *, now=None, reader=None, decider=None, profile_root=None,
             return False
     if not allowed():
         return {"status":"paused", "send_state":"not_attempted"}
-    recovered = (agenda.recover_question_offers(root, scope, now=instant) if not revisit_only else {})
+    if (question_id is None) != (question_revision is None):
+        raise ValueError("question_selector_incomplete")
+    selected_question = question_id is not None
+    if selected_question:
+        if (not isinstance(question_id, str) or not re.fullmatch(r"[a-f0-9]{32}", question_id)
+                or type(question_revision) is not int or question_revision < 1):
+            raise ValueError("question_selector_invalid")
+        import companion_own_questions as own_questions
+        current = next((item for item in own_questions.list_questions(root, scope, limit=100).get("items", [])
+                        if item.get("question_id") == question_id), None)
+        if (not isinstance(current, dict) or current.get("state") not in {"open", "partial"}
+                or current.get("revision") != question_revision):
+            return {"status": "no_work", "reason": "question_not_current", "question_id": question_id,
+                    "question_revision": question_revision, "send_state": "not_attempted"}
+    recovered = (agenda.recover_question_offers(root, scope, now=instant)
+                 if not revisit_only and not selected_question else {})
     if isinstance(recovered, dict) and recovered.get("status") == "recovered":
         offer = {"status": recovered.get("offer_status")}
         if isinstance(recovered.get("question_id"), str):
@@ -220,10 +312,27 @@ def run(root, scope, *, now=None, reader=None, decider=None, profile_root=None,
                 "action_kind": "public_read",
                 "result": {"status": recovered.get("result_status"), "question_offer": offer},
                 "recovered_persisted_result": True, "send_state": "not_attempted"}
-    plan = agenda.build_agenda(root, scope, now=instant)
+    # Selected-question mode asks the agenda owner to derive one source candidate
+    # from this question only. It never refreshes or inserts other questions.
+    if selected_question:
+        selected = agenda.build_question_agenda_item(
+            root, scope, question_id, question_revision, now=instant)
+        selected_item = selected.get("item") if isinstance(selected, dict) else None
+        selected_status = selected.get("status") if isinstance(selected, dict) else None
+        if selected_status in {"no_source", "stale"} or not isinstance(selected_item, dict):
+            reason = {"no_source": "question_no_source", "stale": "question_not_current"}.get(
+                selected_status, "question_agenda_unavailable")
+            return {"status": "no_work", "reason": reason, "question_id": question_id,
+                    "question_revision": question_revision, "send_state": "not_attempted"}
+        plan = {"items": [selected_item]}
+    else:
+        plan = agenda.build_agenda(root, scope, now=instant)
     # New suggestions get one bounded local decision even when all old URLs are
     # terminal. No suggestions means the original stable order is unchanged.
     for item in sorted(plan.get("items", []), key=lambda row: row.get("action_kind") != "question_clue_review"):
+        if selected_question and (item.get("question_id") != question_id
+                                   or item.get("question_revision") != question_revision):
+            continue
         if (item.get("action_kind") == "question_revisit") != revisit_only:
             continue
         if item.get("status") not in {"ready", "retryable", "claimed", "running"}:
@@ -317,7 +426,8 @@ def run(root, scope, *, now=None, reader=None, decider=None, profile_root=None,
                 "agenda": agenda.read_agenda(root, scope, limit=5, now=clock()),
                 "send_state": "not_attempted"}
     bound_routes = []
-    if not revisit_only and not questions_only and profile_root is not None and scope.get("kind") == "private":
+    if (not selected_question and not revisit_only and not questions_only
+            and profile_root is not None and scope.get("kind") == "private"):
         project_root = Path(__file__).resolve().parents[2]
         owner_control = Path(profile_root)
         if _owner_learning_enabled(owner_control):
@@ -331,7 +441,7 @@ def run(root, scope, *, now=None, reader=None, decider=None, profile_root=None,
                     trigger_id=trigger_id, questions_only=True, bound_guard=guard, allow_revisit=False)
                 if result.get("status") != "no_work":
                     return _safe_cross_scope_result(result, route["id"])
-    if allow_revisit and not revisit_only:
+    if not selected_question and allow_revisit and not revisit_only:
         result = run(root, scope, now=instant, reader=reader, decider=decider, profile_root=profile_root,
             require_brain_decision=require_brain_decision, trigger_id=trigger_id,
             questions_only=questions_only, bound_guard=bound_guard, revisit_only=True, allow_revisit=False)
@@ -347,6 +457,7 @@ def run(root, scope, *, now=None, reader=None, decider=None, profile_root=None,
             if result.get("status") != "no_work":
                 return _safe_cross_scope_result(result, route["id"])
     return {"status": "no_work", "reason": "no_ready_verified_item",
+            **({"question_id": question_id, "question_revision": question_revision} if selected_question else {}),
             "agenda": agenda.read_agenda(root, scope, limit=5, now=clock()), "send_state": "not_attempted"}
 
 
@@ -360,7 +471,12 @@ def main():
     parser.add_argument("--trigger-id")
     parser.add_argument("--finalize-trigger", action="store_true")
     parser.add_argument("--failure-reason", default="child_exited_without_result")
+    parser.add_argument("--question-id")
+    parser.add_argument("--question-revision", type=int)
+    parser.add_argument("--summary-only", action="store_true")
     args = parser.parse_args()
+    if (args.question_id is None) != (args.question_revision is None):
+        parser.error("--question-id and --question-revision must be provided together")
     binding_verified = False
     try:
         import companion_daily_learning as daily
@@ -386,7 +502,8 @@ def main():
                               for item in outcomes if isinstance(item, dict))}
         else:
             result = ({"status": "paused", "send_state": "not_attempted"} if args.paused else
-                      run(root, scope, now=args.now, profile_root=profile, trigger_id=args.trigger_id))
+                      run(root, scope, now=args.now, profile_root=profile, trigger_id=args.trigger_id,
+                          question_id=args.question_id, question_revision=args.question_revision))
     except Exception:
         result = {"status": "failed", "reason": "wake_learning_unavailable", "send_state": "not_attempted"}
     if binding_verified and args.trigger_id and not args.finalize_trigger:
@@ -395,6 +512,8 @@ def main():
             record(root, scope, args.trigger_id, result)
         except (OSError, ValueError, KeyError, sqlite3.Error):
             result["internal_receipt_status"] = "unavailable"
+    if args.summary_only:
+        result = safe_result_summary(result)
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
 
 

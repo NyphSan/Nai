@@ -1,0 +1,6 @@
+{
+  "id": "nai-vision",
+  "version": "1",
+  "capabilities": ["appearance-recognition"],
+  "entry": "provider.mjs"
+}

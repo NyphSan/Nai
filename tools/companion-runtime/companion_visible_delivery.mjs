@@ -97,6 +97,9 @@ export function finalizeVisibleEpisode({ root, sessionId, runId, python = PYTHON
         const value = JSON.parse(output);
         if (value?.status === 'archived') finish({ status: 'archived' });
         else if (value?.status === 'archive_pending') finish({ status: 'archive_pending', code: value.code });
+        else if (code === 0 && value?.status === 'retained' && value.code === 'session_window_active') {
+          finish({ status: 'retained', code: 'session_window_active' });
+        }
         else finish(code === 0 ? { status: 'invalid_result' } : { status: 'unavailable' });
       } catch { finish({ status: 'invalid_result' }); }
     });

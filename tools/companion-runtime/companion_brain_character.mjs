@@ -23,3 +23,23 @@ export function readBrainOwnerInterest(profile,{python='python',now=Date.now()}=
     return value;
   }catch{return [];}
 }
+
+/** Read bounded self state; the Python reader verifies the canonical owner binding. */
+export function readBrainOwnerWakeSelf(profile,scope,{python='python',situation='owner wake'}={}){
+  if(!scope||scope.kind!=='private'||scope.personaId!=='wakaba_mutsumi'
+      ||typeof scope.sessionId!=='string'||typeof scope.conversationId!=='string'||typeof scope.botId!=='string')
+    return {schema:'nai-wake-self-v1',status:'refused',error:'owner_private_scope_required'};
+  const boundScope={personaId:scope.personaId,sessionId:scope.sessionId,kind:scope.kind,
+    conversationId:scope.conversationId,botId:scope.botId};
+  const result=spawnSync(python,['-X','utf8','-B','-c',
+    'import json,sys;from companion_wake_self import read_wake_self;print(json.dumps(read_wake_self(sys.argv[1],json.loads(sys.argv[2]),sys.argv[3]),ensure_ascii=False,separators=(",",":")))',
+    profile,JSON.stringify(boundScope),String(situation)],
+    {cwd:directory,encoding:'utf8',windowsHide:true,timeout:15000,maxBuffer:262144});
+  if(result.error||result.status!==0)
+    return {schema:'nai-wake-self-v1',status:'unavailable',error:'wake_self_reader_failed'};
+  try{
+    const value=JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
+    return value&&value.schema==='nai-wake-self-v1'&&typeof value.status==='string'
+      ?value:{schema:'nai-wake-self-v1',status:'unavailable',error:'wake_self_result_invalid'};
+  }catch{return {schema:'nai-wake-self-v1',status:'unavailable',error:'wake_self_result_invalid'};}
+}

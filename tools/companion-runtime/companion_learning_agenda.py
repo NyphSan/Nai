@@ -1126,7 +1126,11 @@ def _row_item(row: tuple[Any, ...], *, now: str | datetime | None = None) -> dic
             "question_id", "question_revision", "last_progress_at", "attempt_history_json", "result_hash")
     value = dict(zip(keys, row))
     try:
-        value["last_result"] = json.loads(value.pop("result_json")) if value.get("result_json") else None
+        decoded = json.loads(value.pop("result_json")) if value.get("result_json") else None
+        if isinstance(decoded, dict) and decoded.get("_reading_reflection_checkpoint") == 1:
+            value["last_result"] = None
+        else:
+            value["last_result"] = decoded
     except (TypeError, json.JSONDecodeError):
         value["last_result"] = {"status": "result_unreadable"}
         value.pop("result_json", None)
@@ -1355,7 +1359,7 @@ def _current_item(conn: sqlite3.Connection, scope: dict[str, Any], scope_key: st
         import companion_question_clues as clues
         current = (question_index or {}).get(item.get("question_id"), {})
         if (item.get("action_kind") != "question_clue_review" or item.get("url") not in {"", None}
-                or current.get("state") not in {"open", "partial"}
+                or current.get("state") not in {"open", "partial", "put_aside"}
                 or current.get("revision") != item.get("question_revision")
                 or current.get("question") != item.get("question")):
             return False
@@ -1661,6 +1665,112 @@ def _current_item(conn: sqlite3.Connection, scope: dict[str, Any], scope_key: st
     return False
 
 
+def build_question_agenda_item(root: str | Path, scope: dict[str, Any], question_id: str,
+                              question_revision: int, *,
+                              now: str | datetime | None = None) -> dict[str, Any]:
+    """Persist or return the next current agenda item for one exact KEEP question.
+
+    The item is derived only from the existing source-lead/material/topic/search
+    policy. Existing active items are returned unchanged; terminal items are
+    never reopened and do not prevent a later valid source from being selected.
+    """
+    if (not isinstance(question_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", question_id)
+            or type(question_revision) is not int or question_revision < 1):
+        return {"status": "stale", "reason": "question_identity_invalid", "item": None}
+    instant = _now(now)
+    stamp = _stamp(instant)
+    question_index, question_source_status = _own_question_index(root, scope)
+    question = question_index.get(question_id)
+    if (question_source_status != "ok" or not isinstance(question, dict)
+            or question.get("state") not in {"open", "partial"}
+            or question.get("revision") != question_revision):
+        return {"status": "stale", "reason": "question_not_current", "item": None}
+
+    root_path = Path(root).resolve(strict=True)
+    conn, scope_key, _scope_json, _catalog, _learning, growth = _open(
+        root_path, scope, write=True, create_table=True)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # Re-read the exact question under the same write transaction that may
+        # persist its agenda row. This closes the question-revision race between
+        # the initial scope-bound index read and the insert.
+        own_store = _load_module("own_questions")
+        question_row = conn.execute(f"""SELECT scope_key,question_id,revision,identity_key,question,why_care,
+            unknown_json,state,first_occurred_at,registered_at,updated_at,last_progress_at,public_topic,
+            public_topic_kind,public_topic_url,sources_json,materials_json,findings_json,agenda_ids_json
+            FROM {own_store.QUESTIONS} WHERE scope_key=? AND question_id=?""",
+            (scope_key, question_id)).fetchone()
+        current_question = own_store._record(question_row) if question_row else None
+        if (not isinstance(current_question, dict)
+                or current_question.get("state") not in {"open", "partial"}
+                or current_question.get("revision") != question_revision):
+            conn.execute("ROLLBACK")
+            return {"status": "stale", "reason": "question_not_current", "item": None}
+        question = current_question
+        # The one-question index makes it impossible for this entry point to
+        # create agenda rows for sibling questions in the same scope.
+        candidates = (_question_sources(root_path, scope, {question_id: question}, MAX_ITEMS,
+                                       conn=conn, scope_key=scope_key, growth=growth)
+                     if QUESTION_FOLLOW_RELEASED else [])
+        had_stale_candidate = False
+        for candidate in candidates:
+            if (candidate.get("question_id") != question_id
+                    or candidate.get("question_revision") != question_revision
+                    or not _current_item(conn, scope, scope_key, candidate, growth,
+                                         question_index={question_id: question})):
+                had_stale_candidate = True
+                continue
+            row = conn.execute(f"""SELECT agenda_id,source_kind,source_id,source_hash,source_revision,
+                candidate_id,revision,question,url,status,attempt_count,lease_until,updated_at,result_json,
+                action_kind,last_trigger_id,started_at,question_id,question_revision,last_progress_at,
+                attempt_history_json,result_hash FROM {TABLE}
+                WHERE scope_key=? AND agenda_id=?""", (scope_key, candidate["agenda_id"])).fetchone()
+            inserted = False
+            if row is None:
+                conn.execute(f"""INSERT OR IGNORE INTO {TABLE}(
+                    scope_key,agenda_id,source_kind,action_kind,source_id,source_hash,source_revision,
+                    candidate_id,revision,question,url,seed_source,status,created_at,updated_at,
+                    question_id,question_revision)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'ready',?,?,?,?)""",
+                    (scope_key, candidate["agenda_id"], candidate["source_kind"],
+                     candidate.get("action_kind", "public_read"), candidate["source_id"],
+                     candidate["source_hash"], candidate["source_revision"], candidate.get("candidate_id"),
+                     candidate.get("revision"), candidate["question"], candidate["url"],
+                     candidate["seed_source"], stamp, stamp, question_id, question_revision))
+                inserted = conn.execute("SELECT changes()").fetchone()[0] == 1
+                row = conn.execute(f"""SELECT agenda_id,source_kind,source_id,source_hash,source_revision,
+                    candidate_id,revision,question,url,status,attempt_count,lease_until,updated_at,result_json,
+                    action_kind,last_trigger_id,started_at,question_id,question_revision,last_progress_at,
+                    attempt_history_json,result_hash FROM {TABLE}
+                    WHERE scope_key=? AND agenda_id=?""", (scope_key, candidate["agenda_id"])).fetchone()
+            if row is None:
+                # A conflicting unique seed is not permission to return another
+                # row or to mutate it; continue to the next verified strategy.
+                had_stale_candidate = True
+                continue
+            item = _row_item(row, now=stamp)
+            if not _current_item(conn, scope, scope_key, item, growth,
+                                 question_index={question_id: question}):
+                had_stale_candidate = True
+                continue
+            if item["status"] in {"ready", "retryable", "claimed", "running"}:
+                conn.execute("COMMIT")
+                return {"status": "ready" if inserted else "existing", "item": item}
+            # Preserve terminal history exactly. A different current source
+            # strategy may still be offered on a later natural wake.
+        conn.execute("COMMIT")
+        if had_stale_candidate:
+            return {"status": "stale", "reason": "source_not_current", "item": None}
+        return {"status": "no_source", "reason": "no_current_question_source", "item": None}
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
 def build_agenda(root: str | Path, scope: dict[str, Any], *, now: str | datetime | None = None,
                  limit: int = MAX_SEEDS,
                  daily_getter: Callable[[Path, dict[str, Any], str], dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -1688,7 +1798,7 @@ def build_agenda(root: str | Path, scope: dict[str, Any], *, now: str | datetime
         if QUESTION_FOLLOW_RELEASED:
             import companion_question_clues as clues
             for qid, question in question_index.items():
-                if question.get("state") not in {"open", "partial"}:
+                if question.get("state") not in {"open", "partial", "put_aside"}:
                     continue
                 for entry in clues.pending_clues(root, scope, qid, question["revision"]):
                     source_id = "question-clue:" + entry["clue_id"]
@@ -1697,7 +1807,8 @@ def build_agenda(root: str | Path, scope: dict[str, Any], *, now: str | datetime
                     clue_reviews.append({"agenda_id": identity, "source_kind": "question_clue",
                         "action_kind": "question_clue_review", "source_id": source_id,
                         "source_hash": entry["clue_hash"], "source_revision": question["revision"],
-                        "question": question["question"], "url": "", "seed_source": source_id,
+                        "question": question["question"], "url": "",
+                        "seed_source": f"{source_id}:qrev:{question['revision']}",
                         "question_id": qid, "question_revision": question["revision"]})
         proposed = candidates + daily + followups + own_questions + clue_reviews
         for candidate in proposed:
@@ -2065,6 +2176,11 @@ def claim_item(root: str | Path, scope: dict[str, Any], agenda_id: str, *,
                     trigger_id=row[23])
                 if prior_entry is not None:
                     history_json = _append_attempt_history(history_json, prior_entry, prior_item)
+        reflection_checkpoint = _decode_reflection_checkpoint(
+            row[14], row[15], agenda_id=agenda_id, requested_url=item["url"],
+            question=item["question"], seed_source=row[17],
+            action_kind=item["action_kind"], question_id=item.get("question_id"),
+            question_revision=item.get("question_revision"))
         token = uuid4().hex
         cursor = conn.execute(f"""UPDATE {TABLE} SET status='claimed',claim_token=?,lease_until=?,
             last_trigger_id=?,attempt_history_json=?,attempt_count=attempt_count+1,updated_at=?
@@ -2084,7 +2200,9 @@ def claim_item(root: str | Path, scope: dict[str, Any], agenda_id: str, *,
                             if item.get("question_id") else {}),
                          **({"parent_source_sha256": item["source_hash"]}
                             if item["action_kind"] == "link_discovery"
-                               or item["source_kind"] == "agenda_entity_review" else {})}}
+                               or item["source_kind"] == "agenda_entity_review" else {}),
+                         **({"reflection_checkpoint": reflection_checkpoint}
+                            if reflection_checkpoint else {})}}
     except Exception:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
@@ -2124,6 +2242,79 @@ def mark_started(root: str | Path, scope: dict[str, Any], agenda_id: str, claim_
                      (stamp, stamp, scope_key, agenda_id, claim_token))
         conn.execute("COMMIT")
         return {"status": "started", "agenda_id": agenda_id}
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def _decode_reflection_checkpoint(result_json: str | None, result_hash: str | None, *,
+                                  agenda_id: str, requested_url: str, question: str, seed_source: str,
+                                  action_kind: str,
+                                  question_id: str | None, question_revision: int | None) -> dict[str, Any] | None:
+    try:
+        envelope = json.loads(result_json) if result_json else None
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(envelope, dict) or envelope.get("_reading_reflection_checkpoint") != 1:
+        return None
+    encoded = json.dumps(envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    if not isinstance(result_hash, str) or hashlib.sha256(encoded.encode("utf-8")).hexdigest() != result_hash:
+        return None
+    checkpoint = envelope.get("checkpoint")
+    if not isinstance(checkpoint, dict):
+        return None
+    import companion_reading_self as reading_self
+    clean = reading_self.validate_reflection_checkpoint(checkpoint, attempt_id=agenda_id,
+        requested_url=requested_url, question=checkpoint.get("question"), item_question=question,
+        seed_source=seed_source,
+        question_id=question_id, question_revision=question_revision, action_kind=action_kind)
+    if clean is None or clean.get("action_kind") != "public_read":
+        return None
+    if envelope.get("question_id") != question_id or envelope.get("question_revision") != question_revision:
+        return None
+    return clean
+
+
+def save_reflection_checkpoint(root: str | Path, scope: dict[str, Any], agenda_id: str,
+                               claim_token: str, checkpoint: dict[str, Any], *,
+                               now: str | datetime | None = None) -> dict[str, Any]:
+    """Durably stage this exact public-read model result while retaining the original lease."""
+    stamp = _stamp(now)
+    conn, scope_key, _scope_json, _catalog, _learning, _growth = _open(root, scope, write=True)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(f"SELECT status,claim_token,lease_until,url,action_kind,question_id,question_revision,"
+            f"last_trigger_id,question,seed_source FROM {TABLE} WHERE scope_key=? AND agenda_id=?",
+            (scope_key, agenda_id)).fetchone()
+        if not row or row[0] != "running" or row[1] != claim_token:
+            conn.execute("ROLLBACK")
+            return {"status": "lease_lost"}
+        try:
+            if not row[2] or _now(row[2]) <= _now(now):
+                conn.execute("ROLLBACK")
+                return {"status": "lease_lost"}
+        except AgendaError:
+            conn.execute("ROLLBACK")
+            return {"status": "lease_lost"}
+        import companion_reading_self as reading_self
+        clean = reading_self.validate_reflection_checkpoint(checkpoint, attempt_id=agenda_id,
+            requested_url=row[3], question=checkpoint.get("question"), item_question=row[8], seed_source=row[9],
+            question_id=row[5], question_revision=row[6], action_kind=row[4])
+        if clean is None or clean.get("action_kind") != "public_read":
+            conn.execute("ROLLBACK")
+            return {"status": "checkpoint_invalid"}
+        envelope = {"_reading_reflection_checkpoint": 1, "checkpoint": clean,
+                    "question_id": row[5], "question_revision": row[6], "trigger_id": row[7]}
+        encoded = json.dumps(envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        conn.execute(f"UPDATE {TABLE} SET result_json=?,result_hash=?,updated_at=? WHERE scope_key=? "
+            "AND agenda_id=? AND status='running' AND claim_token=?",
+            (encoded, digest, stamp, scope_key, agenda_id, claim_token))
+        conn.execute("COMMIT")
+        return {"status": "saved", "result_hash": digest}
     except Exception:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
@@ -2263,13 +2454,28 @@ def _safe_result(result: dict[str, Any]) -> dict[str, Any]:
                "question_revision", "question_progress", "question_finding", "question_quote",
                "remaining_unknown", "question_disposition_reason", "discovery_status",
                "question_offer", "brain_decision_summary", "entity_search_strategy",
-               "model_failure", "question_clue_decisions", "question_revisit"}
+               "model_failure", "question_clue_decisions", "question_revisit", "question_reconsideration",
+               "reading_self"}
     clean = {key: result[key] for key in allowed if key in result and result[key] is not None}
+    if "question_reconsideration" in clean:
+        choice = clean["question_reconsideration"]
+        if (not isinstance(choice, dict) or set(choice) != {"choice", "reason", "brain_choice"}
+                or not isinstance(choice.get("choice"), str) or choice["choice"] not in {"resume", "keep_put_aside"}
+                or not isinstance(choice.get("reason"), str) or not 1 <= len(choice["reason"].strip()) <= 240
+                or choice.get("brain_choice") != ("continue_learning" if choice["choice"] == "resume" else "stop_learning")
+                or clean.get("status") != "no_learning" or not clean.get("question_id")):
+            raise AgendaError("question_reconsideration_invalid")
     if "question_revisit" in clean:
         import companion_question_revisit as revisit
         revisit.validate_revisit(clean["question_revisit"])
         if clean.get("status") != "no_learning" or not clean.get("question_id"):
             raise AgendaError("question_revisit_invalid")
+    if "reading_self" in clean:
+        try:
+            import companion_reading_self as reading_self
+            clean["reading_self"] = reading_self.validate_result(clean["reading_self"])
+        except (ValueError, TypeError) as exc:
+            raise AgendaError("reading_self_result_invalid") from exc
     if "question_clue_decisions" in clean:
         choices = clean["question_clue_decisions"]
         if (not isinstance(choices, list) or len(choices) > 10
@@ -2581,6 +2787,23 @@ def finish_item(root: str | Path, scope: dict[str, Any], agenda_id: str, claim_t
         if clean.get("question_revisit") is not None and item["action_kind"] != "question_revisit":
             conn.execute("ROLLBACK")
             return {"status": "result_unverified", "reason": "question_revisit_unbound"}
+        current_question_state = conn.execute(
+            "SELECT revision,state FROM companion_own_questions WHERE scope_key=? AND question_id=?",
+            (scope_key, row[16])).fetchone() if row[16] else None
+        if clean.get("question_reconsideration") is not None:
+            if item["action_kind"] != "question_clue_review":
+                conn.execute("ROLLBACK")
+                return {"status": "result_unverified", "reason": "question_reconsideration_unbound"}
+            if current_question_state != (row[17], "put_aside"):
+                conn.execute(f"UPDATE {TABLE} SET status='stale',last_claim_token=claim_token,claim_token=NULL,"
+                    "lease_until=NULL,updated_at=? WHERE scope_key=? AND agenda_id=? AND claim_token=?",
+                    (stamp, scope_key, agenda_id, claim_token))
+                conn.execute("COMMIT")
+                return {"status": "stale", "reason": "question_reconsideration_revision_conflict"}
+        elif (item["action_kind"] == "question_clue_review" and clean.get("status") == "no_learning"
+                and current_question_state == (row[17], "put_aside")):
+            conn.execute("ROLLBACK")
+            return {"status": "result_unverified", "reason": "question_reconsideration_required"}
         if clean.get("question_clue_decisions"):
             import companion_question_clues as question_clues
             try:
@@ -2680,10 +2903,16 @@ def finish_item(root: str | Path, scope: dict[str, Any], agenda_id: str, claim_t
             conn.execute("ROLLBACK")
             return {"status": "lease_lost"}
         started = row[12]
+        reconsideration_receipt = None
+        if fresh and clean.get("question_reconsideration") is not None:
+            store = _load_module("own_questions")
+            reconsideration_receipt = store._record_reconsideration(
+                conn, scope_key, row[16], row[17], agenda_id, now=stamp)
         conn.execute("COMMIT")
         return {"status": final_status, "agenda_id": agenda_id,
                 **({"reason": "source_changed_before_finish"} if not fresh else {}),
-                **({"trigger_id": row[14]} if row[14] else {}), "idempotent": False}
+                **({"trigger_id": row[14]} if row[14] else {}), "idempotent": False,
+                **({"question_reconsideration": reconsideration_receipt} if reconsideration_receipt else {})}
     except Exception:
         if conn.in_transaction:
             conn.execute("ROLLBACK")

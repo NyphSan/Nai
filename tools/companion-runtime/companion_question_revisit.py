@@ -39,7 +39,7 @@ def validate_revisit(value):
     return value
 
 
-def _read_rows(conn, key, qid, revision):
+def _read_rows(conn, key, qid, revision, *, include_put_aside=False):
     rows = conn.execute("SELECT agenda_id,url,result_json,result_hash,updated_at,started_at,last_trigger_id "
         "FROM companion_learning_agenda WHERE scope_key=? AND question_id=? AND question_revision=? "
         "AND action_kind='public_read' AND status IN ('learned','no_learning') "
@@ -51,7 +51,8 @@ def _read_rows(conn, key, qid, revision):
             if (not isinstance(value, dict) or _hash(value) != digest or not started or not trigger
                     or value.get("status") not in {"learned", "no_learning"}
                     or value.get("question_id") != qid or value.get("question_revision") != revision
-                    or value.get("question_progress") not in {"open", "partial"}
+                    or value.get("question_progress") not in ({"open", "partial", "put_aside"}
+                                                              if include_put_aside else {"open", "partial"})
                     or value.get("source") != url or not isinstance(url, str) or not url.startswith("https://")
                     or not isinstance(value.get("source_sha256"), str)
                     or not re.fullmatch(r"[a-f0-9]{64}", value["source_sha256"])):
@@ -146,6 +147,46 @@ def is_current(conn, key, question, item):
                 and item.get("source_id") == f"question-revisit:{question['question_id']}:{question['revision']}:{basis[1]}")
 
 
+def _resume_predecessor(conn, key, qid, revision):
+    """A same-question resume receipt is the only cross-version read authority."""
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if own.HISTORY not in tables or type(revision) is not int or revision <= 1:
+        return None
+    rows = conn.execute(f"SELECT action_id,event_json,payload_hash FROM {own.HISTORY} "
+        "WHERE scope_key=? AND question_id=? AND revision=? AND event_json LIKE ? "
+        "ORDER BY created_at DESC LIMIT 4", (key, qid, revision, '%"kind":"reconsideration"%')).fetchall()
+    for action_id, raw, digest in rows:
+        try:
+            event = json.loads(raw)
+            if (not isinstance(event, dict) or _hash(event) != digest or event.get("kind") != "reconsideration"
+                    or event.get("question_id") != qid or event.get("revision") != revision
+                    or event.get("from_revision") != revision - 1 or event.get("choice") != "resume"):
+                continue
+            expected_action = hashlib.sha256(
+                f"reconsideration\0{key}\0{event['agenda_id']}\0{event['result_hash']}".encode()).hexdigest()[:32]
+            if action_id != expected_action:
+                continue
+            row = conn.execute("SELECT result_json,result_hash,started_at,last_trigger_id FROM companion_learning_agenda "
+                "WHERE scope_key=? AND question_id=? AND question_revision=? AND agenda_id=? "
+                "AND action_kind='question_clue_review' AND status='no_learning'",
+                (key, qid, revision - 1, event["agenda_id"])).fetchone()
+            if not row or not row[2] or not row[3] or row[1] != event["result_hash"]:
+                continue
+            result = json.loads(row[0])
+            choice, hints = result.get("question_reconsideration"), result.get("question_clue_decisions")
+            if (not isinstance(result, dict) or _hash(result) != row[1]
+                    or result.get("question_id") != qid or result.get("question_revision") != revision - 1
+                    or not isinstance(choice, dict) or choice.get("choice") != "resume"
+                    or choice.get("brain_choice") != "continue_learning" or choice.get("reason") != event.get("reason")
+                    or not isinstance(hints, list) or len(hints) != 1 or hints[0].get("outcome") != "adopted"
+                    or hints[0].get("clue_id") != event.get("clue_id") or hints[0].get("clue_hash") != event.get("clue_hash")):
+                continue
+            return revision - 1
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return None
+
+
 def read_journey(root, scope, question_id, revision):
     key, encoded = own._scope(scope)
     database = own.catalog._database_path(Path(root).resolve(strict=True), create=False)
@@ -155,8 +196,18 @@ def read_journey(root, scope, question_id, revision):
         columns = {row[1] for row in conn.execute("PRAGMA table_info(companion_learning_agenda)")}
         if not {"question_id", "question_revision", "source_hash", "result_hash", "started_at", "last_trigger_id"}.issubset(columns):
             return {"revisits": [], "reads": []}
-        return {"revisits": _records(conn, key, question_id, revision),
-                "reads": _read_rows(conn, key, question_id, revision)}
+        reads = _read_rows(conn, key, question_id, revision, include_put_aside=True)
+        previous, seen = revision, {revision}
+        for _ in range(8):
+            previous = _resume_predecessor(conn, key, question_id, previous)
+            if previous is None or previous in seen:
+                break
+            seen.add(previous)
+            reads.extend({**item, "inherited_from_revision": previous}
+                         for item in _read_rows(conn, key, question_id, previous, include_put_aside=True))
+        unique = {item["agenda_id"]: item for item in reads}
+        reads = sorted(unique.values(), key=lambda item: (item["recorded_at"], item["agenda_id"]), reverse=True)[:6]
+        return {"revisits": _records(conn, key, question_id, revision), "reads": reads}
     finally:
         conn.close()
 

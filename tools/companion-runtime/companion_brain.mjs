@@ -151,6 +151,7 @@ export function buildBrainContext(scene,sources=null,contract=null,{maxEvidence=
   const rawConstraints=isObject(rawContract.constraints)?rawContract.constraints:{};
   const constraints=Object.fromEntries(['mandatory_receipt','explicit_request','urgent','direct_question']
     .map(name=>[name,rawConstraints[name]===true]));
+  constraints.self_activity_required=rawConstraints.self_activity_required===true;
   const rawChoices=Array.isArray(rawContract.choices)?rawContract.choices:BRAIN_CHOICES;
   const choices=BRAIN_CHOICES.filter(choice=>rawChoices.includes(choice));
   const result={schema_version:BRAIN_SCHEMA_VERSION,scope,
@@ -165,6 +166,7 @@ export function validateBrainDecision(decision,context,action=null){
   if(!isObject(decision))return {ok:false,errors:['decision_invalid'],decision:null};
   const attention=cleanText(decision.attention,160),stance=cleanText(decision.stance,160);
   const {willingness,choice}=decision;
+  const activity=decision.self_activity;
   if(attention===null)errors.push('attention_invalid');
   if(stance===null)errors.push('stance_invalid');
   if(!WILLINGNESS.has(willingness))errors.push('willingness_invalid');
@@ -179,6 +181,16 @@ export function validateBrainDecision(decision,context,action=null){
   if(refs.some(ref=>!validIds.has(ref)))errors.push('basis_source_unknown');
   if(new Set(refs).size!==refs.length)errors.push('basis_source_duplicate');
   const constraints=isObject(contract.constraints)?contract.constraints:{};
+  const activityKinds=new Set(['continue_question','curiosity','explore','draw','rest','wait']);
+  if(constraints.self_activity_required===true||activity!==undefined){
+    if(!isObject(activity)||Object.keys(activity).sort().join(',')!=='focus,kind,reason'
+        ||!activityKinds.has(activity.kind)||typeof activity.focus!=='string'||Array.from(activity.focus.trim()).length>160
+        ||typeof activity.reason!=='string'||Array.from(activity.reason.trim()).length>160
+        ||/[\u0000-\u001f\u007f]/u.test(activity.focus+activity.reason)
+        ||cleanText(activity.focus,160)===null||cleanText(activity.reason,160)===null)
+      errors.push('self_activity_invalid');
+    else if(constraints.self_activity_required!==true)errors.push('self_activity_not_allowed');
+  }
   if(constraints.mandatory_receipt===true&&!['reply','task'].includes(choice))errors.push('mandatory_receipt_suppressed');
   if(['explicit_request','urgent','direct_question'].some(flag=>constraints[flag]===true)
       &&['silent','continue_learning','stop_learning'].includes(choice))errors.push('required_interaction_suppressed');
@@ -189,6 +201,7 @@ export function validateBrainDecision(decision,context,action=null){
     if(actionMap[choice]&&!actionMap[choice].includes(action))errors.push('choice_action_mismatch');
   }
   const normalized={attention,stance,willingness:WILLINGNESS.has(willingness)?willingness:null,
-    choice:BRAIN_CHOICES.includes(choice)?choice:null,basis_source_ids:[...refs]};
+    choice:BRAIN_CHOICES.includes(choice)?choice:null,basis_source_ids:[...refs],
+    ...(isObject(activity)?{self_activity:{kind:activity.kind,focus:cleanText(activity.focus,160),reason:cleanText(activity.reason,160)}}:{})};
   return {ok:errors.length===0,errors,decision:errors.length?null:normalized};
 }

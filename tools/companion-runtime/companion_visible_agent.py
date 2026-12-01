@@ -24,6 +24,7 @@ from typing import Any
 
 import companion_model as model
 import companion_native_metadata as native_metadata
+import companion_conversation_session as conversation_session
 
 MAX_NATIVE_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_NATIVE_SOURCE_LINE_BYTES = 2 * 1024 * 1024
@@ -939,8 +940,9 @@ class AgentRuntime:
         except (OSError, sqlite3.Error, ValueError):
             return True
 
-    def _shared_page_can_rotate(self, db, thread_id: str, page_rows, *, current_task_ref: str) -> bool:
-        if not page_rows or self._deferred_execution_inflight(current_task_ref):
+    def _shared_page_can_rotate(self, db, thread_id: str, page_rows, *, current_task_ref: str,
+                                check_deferred: bool = True) -> bool:
+        if not page_rows or check_deferred and self._deferred_execution_inflight(current_task_ref):
             return False
         if db.execute("SELECT 1 FROM visible_agent_runs WHERE route=? AND source=? AND native_requested=1 AND status IN ('queued','running') LIMIT 1",
                       (self.bound_route, page_rows[0]["source"])).fetchone():
@@ -1087,29 +1089,35 @@ class AgentRuntime:
 
     def source_execution_lifecycle(self, task_ref: str, default: str = "shared") -> str:
         """Read the exact source's persisted mode; this never authorizes recovery."""
-        if not isinstance(task_ref, str) or not SOURCE_TASK_REF_RE.fullmatch(task_ref) or default not in {"shared", "episode"}:
+        modes = {"gptniang-visible-v1": "shared", "gptniang-visible-v1:episode": "episode",
+                 conversation_session.SESSION_SCOPE: "session24h"}
+        if (not isinstance(task_ref, str) or not SOURCE_TASK_REF_RE.fullmatch(task_ref)
+                or default not in {"shared", "episode", "session24h"}):
             raise model.SafeFailure("input_invalid")
         source = "qq_private" if self.surface == "owner" else "qq_group"
         with closing(self._connect()) as db:
-            row = db.execute("SELECT scope_version FROM visible_agent_runs WHERE route=? AND source=? AND task_ref=?",
-                             (self.bound_route, source, task_ref)).fetchone()
-        if row is None:
+            rows = db.execute("SELECT DISTINCT scope_version FROM visible_agent_runs WHERE route=? AND source=? AND task_ref=? LIMIT 2",
+                              (self.bound_route, source, task_ref)).fetchall()
+        if not rows:
             return default
-        if row["scope_version"] not in {"gptniang-visible-v1", "gptniang-visible-v1:episode"}:
+        if len(rows) != 1 or rows[0]["scope_version"] not in modes:
             raise model.SafeFailure("source_recovery_unavailable")
-        return "episode" if row["scope_version"] == "gptniang-visible-v1:episode" else "shared"
+        return modes[rows[0]["scope_version"]]
 
     def register_source_run(self, task_ref: str, *, native_visible: bool = False, shared_thread_id: str | None = None,
                             execution_lifecycle: str = "shared") -> str:
         if not SOURCE_TASK_REF_RE.fullmatch(task_ref or ""):
             raise model.SafeFailure("input_invalid")
-        if type(native_visible) is not bool or execution_lifecycle not in {"shared", "episode"}:
+        if type(native_visible) is not bool or execution_lifecycle not in {"shared", "episode", "session24h"}:
             raise model.SafeFailure("input_invalid")
         episode = execution_lifecycle == "episode"
-        if episode and (not native_visible or shared_thread_id not in (None, "auto")):
+        session24h = execution_lifecycle == "session24h"
+        if (episode or session24h) and (not native_visible or shared_thread_id not in (None, "auto")):
             raise model.SafeFailure("foreign_session")
         if episode:
             self.selected_shared_thread_id = None
+        if session24h:
+            shared_thread_id = "auto"
         automatic_shared = shared_thread_id == "auto"
         if automatic_shared and not native_visible:
             raise model.SafeFailure("foreign_session")
@@ -1117,6 +1125,8 @@ class AgentRuntime:
             raise model.SafeFailure("foreign_session")
         run_id, now = str(uuid.uuid4()), _now()
         source = "qq_private" if self.surface == "owner" else "qq_group"
+        scope_version = ("gptniang-visible-v1:episode" if episode else
+                         conversation_session.SESSION_SCOPE if session24h else "gptniang-visible-v1")
         rotation: tuple[str, int] | None = None
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1129,9 +1139,14 @@ class AgentRuntime:
                 raise model.SafeFailure("native_resume_unavailable")
             if prior:
                 prior_selection = None
-                prior_episode = prior["scope_version"] == "gptniang-visible-v1:episode"
-                if episode != prior_episode:
+                prior_modes = {"gptniang-visible-v1": "shared", "gptniang-visible-v1:episode": "episode",
+                               conversation_session.SESSION_SCOPE: "session24h"}
+                prior_lifecycle = prior_modes.get(prior["scope_version"])
+                if execution_lifecycle != prior_lifecycle:
                     raise model.SafeFailure("agent_task_already_registered")
+                if (session24h and prior["thread_id"] and conversation_session.session_is_sealed(
+                        db, prior["thread_id"], source, self.bound_route)):
+                    raise model.SafeFailure("source_recovery_unavailable")
                 if (episode and native_visible and prior["native_requested"] and task_ref.startswith("task.")
                         and self._can_resume_unsent_result(db, prior, task_ref)):
                     self.selected_shared_thread_id = prior["thread_id"]
@@ -1149,12 +1164,12 @@ class AgentRuntime:
                         raise model.SafeFailure("native_resume_unavailable")
                     prior_selection = prior["thread_id"]
                 elif automatic_shared:
-                    if db.execute("SELECT 1 FROM visible_agent_runs WHERE route=? AND source=? AND native_requested=1 AND scope_version<>'gptniang-visible-v1:episode' AND run_id<>? AND status IN ('queued','running') LIMIT 1",
-                                  (self.bound_route, source, prior["run_id"])).fetchone():
+                    if db.execute("SELECT 1 FROM visible_agent_runs WHERE route=? AND source=? AND native_requested=1 AND scope_version=? AND run_id<>? AND status IN ('queued','running') LIMIT 1",
+                                  (self.bound_route, source, scope_version, prior["run_id"])).fetchone():
                         raise model.SafeFailure("native_resume_unavailable")
                     history = db.execute("SELECT run_id,source,route,task_ref,thread_id,status,delivery_status,error_code,cli_pid,native_requested,created_at,updated_at,worker_pid FROM visible_agent_runs "
-                        "WHERE route=? AND source=? AND native_requested=1 AND scope_version<>'gptniang-visible-v1:episode' LIMIT 10001",
-                        (self.bound_route, source)).fetchall()
+                        "WHERE route=? AND source=? AND native_requested=1 AND scope_version=? LIMIT 10001",
+                        (self.bound_route, source, scope_version)).fetchall()
                     projected = self._terminal_delivery_history(db, history)
                     head, pages, generation = self._shared_history_pages(db, projected)
                     selection = self._thread_selection(prior["run_id"])
@@ -1192,7 +1207,7 @@ class AgentRuntime:
                 shared_thread_id = None
             elif automatic_shared or shared_thread_id is not None:
                 history = db.execute("SELECT run_id,source,route,task_ref,thread_id,status,delivery_status,error_code,cli_pid,native_requested,created_at,updated_at,worker_pid FROM visible_agent_runs "
-                                     "WHERE route=? AND source=? AND native_requested=1 AND scope_version<>'gptniang-visible-v1:episode' LIMIT 10001", (self.bound_route, source)).fetchall()
+                                     "WHERE route=? AND source=? AND native_requested=1 AND scope_version=? LIMIT 10001", (self.bound_route, source, scope_version)).fetchall()
                 projected = self._terminal_delivery_history(db, history)
                 head, pages, generation = self._shared_history_pages(db, projected)
                 page_rows = pages.get(head, []) if head else []
@@ -1202,13 +1217,27 @@ class AgentRuntime:
                 if selected is not None and selected != head:
                     raise model.SafeFailure("native_resume_unavailable")
                 archived = self._native_thread_archived(selected) if automatic_shared and selected else None
-                budget_pressure = _native_context_over_budget(selected) is True if automatic_shared and selected else False
+                budget_pressure = (_native_context_over_budget(selected) is True
+                    if automatic_shared and selected and not session24h else False)
                 timeout_compaction_pressure = (self._native_latest_timeout_compacted(db, selected)
-                    if automatic_shared and selected else False)
+                    if automatic_shared and selected and not session24h else False)
                 learning_tools_state = _native_thread_learning_tools_state(selected) if automatic_shared and selected else None
-                if (automatic_shared and selected and (archived is True or budget_pressure
-                        or timeout_compaction_pressure or learning_tools_state == "legacy")
-                        and self._shared_page_can_rotate(db, selected, page_rows, current_task_ref=task_ref)):
+                session_window = (conversation_session.session_window(db, selected, source, self.bound_route)
+                    if session24h and selected else None)
+                session_expired = False
+                if session24h and selected:
+                    try:
+                        expires = datetime.fromisoformat(session_window["expires_at"].replace("Z", "+00:00")) if session_window else None
+                        session_expired = expires is None or expires <= datetime.now(timezone.utc)
+                    except (TypeError, ValueError, OverflowError):
+                        session_expired = True
+                session_sealed = (conversation_session.session_is_sealed(db, selected, source, self.bound_route)
+                    if session24h and selected else False)
+                should_rotate = (archived is True or timeout_compaction_pressure or learning_tools_state == "legacy"
+                    or (budget_pressure if not session24h else session_expired or session_sealed))
+                if (automatic_shared and selected and should_rotate
+                        and self._shared_page_can_rotate(db, selected, page_rows, current_task_ref=task_ref,
+                                                         check_deferred=not session24h)):
                     rotation = (selected, generation + 1)
                     selected = None
                 if not automatic_shared and selected != shared_thread_id:
@@ -1217,15 +1246,15 @@ class AgentRuntime:
             exhausted_prethread_only = bool(not episode and automatic_shared and shared_thread_id is None and not pages
                 and all(not r["thread_id"] and self._prethread_source_exhausted(db, r) for r in projected))
             if not episode and native_visible and shared_thread_id is None and db.execute(
-                    "SELECT 1 FROM visible_agent_runs WHERE route=? AND source=? AND native_requested=1 AND scope_version<>'gptniang-visible-v1:episode' LIMIT 1",
-                    (self.bound_route, source)).fetchone() and rotation is None and not exhausted_prethread_only:
+                    "SELECT 1 FROM visible_agent_runs WHERE route=? AND source=? AND native_requested=1 AND scope_version=? LIMIT 1",
+                    (self.bound_route, source, scope_version)).fetchone() and rotation is None and not exhausted_prethread_only:
                 # The dedicated CLI route cannot safely resume an App-owned writer.
                 # A new shared page is permitted only after the bounded rotation proof.
                 raise model.SafeFailure("native_resume_unavailable")
             db.execute("INSERT INTO visible_agent_runs (run_id,source,route,task_ref,request_id,prompt_hash,status,created_at,updated_at,worker_pid,cli_pid,thread_id,result_text,error_code,delivery_status,scope_version,native_requested) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (run_id, source, self.bound_route, task_ref, "source:" + task_ref, _hash(task_ref), "queued", now, now,
                         os.getpid(), None, None, None, None, "not_sent",
-                        "gptniang-visible-v1:episode" if episode else "gptniang-visible-v1", int(native_visible)))
+                        scope_version, int(native_visible)))
             if automatic_shared and not episode:
                 if rotation:
                     self._record_thread_selection(db, run_id, {"mode": "rotate", "previous_thread_id": rotation[0],
@@ -1366,13 +1395,14 @@ class AgentRuntime:
         if event.get("type") == "thread.started":
             thread_id = event.get("thread_id")
             with closing(self._connect()) as db:
-                owner = db.execute("SELECT scope_version,thread_id FROM visible_agent_runs WHERE run_id=? AND route=?",
+                owner = db.execute("SELECT scope_version,thread_id,source FROM visible_agent_runs WHERE run_id=? AND route=?",
                                    (run_id, self.bound_route)).fetchone()
-                if owner and owner["scope_version"] == "gptniang-visible-v1:episode":
+                if owner and owner["scope_version"] in {"gptniang-visible-v1:episode", conversation_session.SESSION_SCOPE}:
                     if (not isinstance(thread_id, str) or not NATIVE_THREAD_ID_RE.fullmatch(thread_id)
                             or owner["thread_id"] not in (None, thread_id)
-                            or db.execute("SELECT 1 FROM visible_agent_runs WHERE thread_id=? AND run_id<>? LIMIT 1",
-                                          (thread_id, run_id)).fetchone()):
+                            or db.execute("SELECT 1 FROM visible_agent_runs WHERE thread_id=? AND run_id<>? AND "
+                                "(?='gptniang-visible-v1:episode' OR source<>? OR route<>? OR scope_version<>?) LIMIT 1",
+                                          (thread_id, run_id, owner["scope_version"], owner["source"], self.bound_route, owner["scope_version"])).fetchone()):
                         raise model.SafeFailure("foreign_session")
             selection = self._thread_selection(run_id)
             if selection:
@@ -1386,7 +1416,13 @@ class AgentRuntime:
         rotation = self._pending_shared_rotation.pop(run_id, None) if event.get("type") == "thread.started" else None
 
     def archive_source_episode(self, run_id: str, execution_binding: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Archive only this source's settled, visible episode after native completion."""
+        """Dispatch archive handling by the run's immutable source lifecycle."""
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT scope_version FROM visible_agent_runs WHERE run_id=? AND route=?",
+                             (run_id, self.bound_route)).fetchone()
+        if row and row["scope_version"] == conversation_session.SESSION_SCOPE:
+            from companion_conversation_archive import archive_source_session
+            return archive_source_session(self, run_id, execution_binding)
         from companion_episode_archive import archive_source_episode
         return archive_source_episode(self, run_id, execution_binding)
 
@@ -1462,39 +1498,125 @@ class AgentRuntime:
         return True
 
     def verify_shared_thread_origin(self, thread_id: str, recovery_run_id: str | None = None) -> bool:
-        """An existing group execution only; never take over an owner chat.
-
-        A new input may reuse a clean terminal execution's public thread. It
-        must not reopen an UNKNOWN/in-flight predecessor or resume its task.
-        """
+        """Validate the exact owner of a native page and any run being admitted to it."""
         if not NATIVE_THREAD_ID_RE.fullmatch(thread_id or ""):
             return False
+        expected_source = "qq_private" if self.surface == "owner" else "qq_group"
+        shared_scope = "gptniang-visible-v1"
+        episode_scope = "gptniang-visible-v1:episode"
+        session_scope = conversation_session.SESSION_SCOPE
         with closing(self._connect()) as db:
-            rows = db.execute("SELECT run_id,source,route,task_ref,thread_id,status,delivery_status,error_code,cli_pid,native_requested,created_at,updated_at FROM visible_agent_runs "
-                              "WHERE thread_id=? AND scope_version<>'gptniang-visible-v1:episode' LIMIT 10001", (thread_id,)).fetchall()
+            all_owners = db.execute(
+                "SELECT DISTINCT source,route,scope_version FROM visible_agent_runs WHERE thread_id=? LIMIT 10001",
+                (thread_id,)).fetchall()
+            if len(all_owners) != 1:
+                return False
+            owner = all_owners[0]
+            if owner["source"] != expected_source or owner["route"] != self.bound_route:
+                return False
+            lifecycle_scope = owner["scope_version"]
+            if lifecycle_scope not in {shared_scope, episode_scope, session_scope}:
+                return False
+
+            recovery = None
+            selection = None
+            if recovery_run_id:
+                recovery = db.execute(
+                    "SELECT run_id,source,route,scope_version,thread_id,status,delivery_status,native_requested "
+                    "FROM visible_agent_runs WHERE run_id=?",
+                    (recovery_run_id,)).fetchone()
+                if (not recovery or recovery["source"] != expected_source
+                        or recovery["route"] != self.bound_route
+                        or recovery["scope_version"] != lifecycle_scope
+                        or not recovery["native_requested"]):
+                    return False
+                if lifecycle_scope == episode_scope:
+                    # Episodes are never ordinary shared-page candidates. Only the
+                    # exact original run may validate its already-bound result page.
+                    if recovery["thread_id"] != thread_id:
+                        return False
+                elif recovery["thread_id"] not in (None, thread_id):
+                    return False
+
+            rows = db.execute(
+                "SELECT run_id,source,route,task_ref,thread_id,status,delivery_status,error_code,cli_pid,"
+                "native_requested,created_at,updated_at FROM visible_agent_runs "
+                "WHERE thread_id=? AND source=? AND route=? AND scope_version=? LIMIT 10001",
+                (thread_id, expected_source, self.bound_route, lifecycle_scope)).fetchall()
             if len(rows) > 10000:
                 return False
+            if lifecycle_scope == session_scope and conversation_session.session_is_sealed(
+                    db, thread_id, expected_source, self.bound_route):
+                return False
+
+            if lifecycle_scope == session_scope and recovery:
+                selection = self._thread_selection(recovery_run_id, db=db)
+                if recovery["thread_id"] is None:
+                    # Registration preselects an existing session page before the
+                    # native resume callback binds this run. Accept only that exact
+                    # same-source reuse decision; a missing/initial/rotate selection
+                    # cannot authorize an unbound run onto an existing page.
+                    if (recovery["status"] not in {"queued", "running"}
+                            or recovery["delivery_status"] != "not_sent"
+                            or not selection or selection.get("mode") != "reuse"
+                            or selection.get("selected_thread_id") != thread_id):
+                        return False
+                elif recovery["thread_id"] == thread_id and recovery["status"] in {"queued", "running"}:
+                    # A newly started page (or a safely resumed task) must already
+                    # have emitted its native start callback before before_turn.
+                    started = db.execute(
+                        "SELECT 1 FROM visible_agent_events WHERE run_id=? AND event_type='thread.started' "
+                        "AND json_extract(metadata_json,'$.thread_id')=? LIMIT 1",
+                        (recovery_run_id, thread_id)).fetchone()
+                    if not started:
+                        return False
+                    if selection and selection.get("mode") == "reuse" and selection.get("selected_thread_id") != thread_id:
+                        return False
+
+            active_session_recovery = bool(
+                lifecycle_scope == session_scope and recovery
+                and recovery["thread_id"] == thread_id
+                and recovery["status"] in {"queued", "running"}
+                and recovery["delivery_status"] == "not_sent"
+                and db.execute(
+                    "SELECT 1 FROM visible_agent_events WHERE run_id=? AND event_type='thread.started' "
+                    "AND json_extract(metadata_json,'$.thread_id')=? LIMIT 1",
+                    (recovery_run_id, thread_id)).fetchone())
+
             rows = self._terminal_delivery_history(db, rows)
-            recovered = bool(recovery_run_id and db.execute("SELECT 1 FROM visible_agent_events WHERE run_id=? AND event_type='execution.resumed'",(recovery_run_id,)).fetchone())
-        expected_source = "qq_private" if self.surface == "owner" else "qq_group"
-        if not rows or len(rows)>10000 or any(r["source"] != expected_source or r["route"] != self.bound_route for r in rows):
+            recovered = bool(recovery_run_id and db.execute(
+                "SELECT 1 FROM visible_agent_events WHERE run_id=? AND event_type='execution.resumed'",
+                (recovery_run_id,)).fetchone())
+        if not rows or len(rows) > 10000:
             return False
-        return all(bool(row["native_requested"]) and
-                   (row["status"], row["delivery_status"]) in
-                   {("completed", "send_accepted"), ("silent", "silent")} or
-                   (bool(row["native_requested"]) and row.get("inactive_history") is True) or
-                   (recovered and row['run_id']==recovery_run_id and row['status']=='running' and row['delivery_status']=='not_sent' and bool(row['native_requested'])) for row in rows)
+
+        def valid_owner(row):
+            if not bool(row["native_requested"]):
+                return False
+            if (row["status"], row["delivery_status"]) in {
+                    ("completed", "send_accepted"), ("silent", "silent")}:
+                return True
+            if row.get("inactive_history") is True:
+                return True
+            return bool((recovered or active_session_recovery) and row["run_id"] == recovery_run_id
+                        and row["status"] == "running" and row["delivery_status"] == "not_sent")
+
+        return all(valid_owner(row) for row in rows)
 
     def verify_source_thread_binding(self, run_id: str, thread_id: str, *, allow_terminal: bool = False) -> bool:
-        with closing(self._connect()) as db:
-            row = db.execute("SELECT source,route,status,thread_id,native_requested,scope_version FROM visible_agent_runs WHERE run_id=?",
-                             (run_id,)).fetchone()
         expected_source = "qq_private" if self.surface == "owner" else "qq_group"
-        return bool(row and row["source"] == expected_source and row["route"] == self.bound_route
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT source,route,status,thread_id,native_requested,scope_version "
+                             "FROM visible_agent_runs WHERE run_id=?", (run_id,)).fetchone()
+            if not (row and row["source"] == expected_source and row["route"] == self.bound_route
                     and (row["status"] == "running" or (allow_terminal is True and row["status"] in
                          {"completed", "silent", "failed", "interrupted", "unknown"}))
                     and row["thread_id"] == thread_id and row["native_requested"]
-                    and row["scope_version"] in {"gptniang-visible-v1", "gptniang-visible-v1:episode"})
+                    and row["scope_version"] in {"gptniang-visible-v1", "gptniang-visible-v1:episode",
+                                                   conversation_session.SESSION_SCOPE}):
+                return False
+            return not (row["scope_version"] == conversation_session.SESSION_SCOPE
+                        and conversation_session.session_is_sealed(db, thread_id, expected_source, self.bound_route))
 
     def _execute(self, run_id: str, route: str, prompt: str) -> None:
         with self._lock:
@@ -1853,11 +1975,25 @@ class AgentRuntime:
             return None
         clean, seen = [], set()
         for row in rows:
-            if (not isinstance(row, dict) or set(row) - {"action_id", "kind", "status", "receipt_id", "task_id"}
+            if (not isinstance(row, dict) or set(row) - {"action_id", "kind", "status", "receipt_id", "task_id",
+                                                          "action_state", "send_state", "safe_reason"}
                     or not isinstance(row.get("action_id"), str) or not ACTION_ID_RE.fullmatch(row["action_id"])
                     or row["action_id"] in seen or row.get("kind") not in ACTION_KINDS
                     or row.get("status") not in ACTION_STATUSES
                     or row.get("status") == "queued" and row.get("kind") != "start_task"):
+                return None
+            action_state = row.get("action_state")
+            expected_action_state = "in_flight" if row["status"] == "attempting" else "terminal"
+            send_state = row.get("send_state")
+            safe_reason = row.get("safe_reason")
+            if ("action_state" in row and action_state != expected_action_state
+                    or "send_state" in row and send_state not in {"not_started", "rejected", "accepted", "unconfirmed"}
+                    or "safe_reason" in row and (not isinstance(safe_reason, str)
+                                                   or not re.fullmatch(r"[a-z0-9_.-]{1,80}", safe_reason))
+                    or row.get("kind") == "reply" and row.get("status") == "accepted"
+                    and "send_state" in row and send_state != "accepted"
+                    or row.get("kind") == "start_task" and row.get("status") == "queued"
+                    and "send_state" in row and send_state != "not_started"):
                 return None
             seen.add(row["action_id"])
             receipt = row.get("receipt_id")
@@ -2171,7 +2307,7 @@ def begin_source_run(runtime_root: Path, session_id: str, task_ref: str,
                      group_id: str | None = None, bot_id: str | None = None,
                      *, native_visible: bool = False, shared_thread_id: str | None = None,
                      execution_lifecycle: str = "shared") -> tuple[AgentRuntime, str]:
-    if type(native_visible) is not bool or execution_lifecycle not in {"shared", "episode"}:
+    if type(native_visible) is not bool or execution_lifecycle not in {"shared", "episode", "session24h"}:
         raise model.SafeFailure("input_invalid")
     profile_root = DEFAULT_PROFILE_ROOT.resolve(strict=True)
     supplied_root = Path(runtime_root).absolute()
@@ -2342,7 +2478,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         result = {"status": "refused", "error_code": "runtime_unavailable"}
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
-    return 0 if result.get("status") in {"observed", "archived", "archive_pending"} else 2
+    return 0 if result.get("status") in {"observed", "archived", "archive_pending", "retained"} else 2
 
 
 if __name__ == "__main__":

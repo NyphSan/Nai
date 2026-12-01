@@ -15,6 +15,12 @@ DESCRIPTOR = descriptor_path()
 PANEL_VERSION = "1.2.1"
 MAX_BODY = 32768
 COMPANION_ASSETS = {
+    "assets/room-night-v2.svg": "image/svg+xml",
+    "assets/room-day-v1.svg": "image/svg+xml",
+    "assets/room-work-v1.svg": "image/svg+xml",
+    "space.css": "text/css; charset=utf-8",
+    "space.js": "text/javascript; charset=utf-8",
+    "assets/room-night-v1.svg": "image/svg+xml",
     "styles.css": "text/css; charset=utf-8",
     "question.css": "text/css; charset=utf-8",
     "question.js": "text/javascript; charset=utf-8",
@@ -463,6 +469,23 @@ def _learning_home_request(route=None,payload=None,day=None,authorize_owner=None
     if payload is None and status==200:result["routes"]=[{"key":key,"label":value[0]} for key,value in routes.items()]
     return status,result
 
+
+def _acquired_self_request(payload=None):
+    from persona_acquired_self import acquired_self
+    routes = dict(_learning_routes())
+    # Use the canonical hook binding, never the calling engineering chat.
+    from desktop_hook import (PROJECT_ROOT as DESKTOP_PROJECT, PROFILE_ROOT as DESKTOP_PROFILE,
+                              TARGET_SESSION_ID, OWNER_SESSION_ID)
+    owner = routes.get("owner")
+    if (Path(PROJECT).resolve() == Path(DESKTOP_PROJECT).resolve()
+            and Path(PROFILE).resolve() == Path(DESKTOP_PROFILE).resolve()
+            and isinstance(owner, tuple) and len(owner) == 3
+            and Path(owner[1]).resolve() == Path(PROFILE).resolve()
+            and owner[2].get("sessionId") == OWNER_SESSION_ID):
+        routes["owner_desktop"] = ("奈的桌面交流", PROFILE, {
+            "personaId": "wakaba_mutsumi", "sessionId": OWNER_SESSION_ID,
+            "kind": "desktop", "conversationId": TARGET_SESSION_ID, "botId": "nai"})
+    return acquired_self(PROJECT, routes, payload)
 
 def _question_clue_request(fields, *, save):
     required = {"route_id", "question_id", "revision"}
@@ -937,6 +960,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "invalid_request"})
             except Exception:
                 return self._json(503, {"error": "question_clues_unavailable"})
+        if parsed.path=="/api/acquired-self":
+            if parsed.query:return self._json(400,{"error":"invalid_request"})
+            try:return self._json(*_acquired_self_request())
+            except Exception:return self._json(503,{"error":"acquired_self_unavailable"})
         if parsed.path=="/api/learning-home":
             try:
                 query=parse_qs(parsed.query,strict_parsing=True,max_num_fields=2)
@@ -1076,6 +1103,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(obj,dict): return self._json(400,{"error":"invalid_request"})
             if self.path == "/api/question-clue":
                 return self._json(*_question_clue_request(obj, save=True))
+            if self.path=="/api/acquired-self":
+                return self._json(*_acquired_self_request(obj))
             if self.path=="/api/learning-home":
                 route=obj.pop("route",None)
                 if not isinstance(route,str):return self._json(400,{"error":"invalid_request"})
@@ -1239,3 +1268,4 @@ def agent_tool_call(name,args,*,project_root,profile_root,route=None):
     return _panel_call(name,{**args,**({"route":route} if route is not None else {})})
 
 if __name__=="__main__": raise SystemExit(serve_fixed() if "--serve-fixed" in sys.argv else 2)
+

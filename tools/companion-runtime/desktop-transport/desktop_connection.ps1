@@ -9,7 +9,14 @@ $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $node = 'C:\apps\Luma\node.exe'
 $entry = Join-Path $PSScriptRoot 'service_cli.mjs'
 $config = Join-Path $project 'outputs/2026-10-31-tulpa-removal/desktop-connection.prepare.json'
-$appExe = 'C:\Program Files\WindowsApps\OpenAI.Codex_26.1027.3384.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe'
+# Resolve the currently registered package instead of retaining an installation
+# path that disappears after a normal Codex update.
+$appPackages = @(Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop | Where-Object {
+    $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0'
+})
+if ($appPackages.Count -ne 1) { throw '当前用户的 Codex 安装路径无法唯一核实；没有启动旧版。' }
+$appExe = Join-Path $appPackages[0].InstallLocation 'app/ChatGPT.exe'
+if (!(Test-Path -LiteralPath $appExe -PathType Leaf)) { throw '当前注册的 Codex 可执行文件不存在；没有启动旧版。' }
 . (Join-Path $PSScriptRoot 'desktop_process.ps1')
 . (Join-Path $PSScriptRoot 'desktop_launch.ps1')
 

@@ -4,7 +4,7 @@ const CHOICES=new Set(['reply','silent','task','continue_learning','stop_learnin
 const WILLINGNESS=new Set(['willing','reluctant','unwilling','undecided']);
 const OUTCOME_ALIASES={receiptId:'receipt_id',taskId:'task_id',resultRef:'result_ref',messageId:'message_id',
   attemptId:'attempt_id',sentNow:'sent_now',sendState:'send_state'};
-const OUTCOME_FIELDS=['status','effect','receipt_id','task_id','result_ref','message_id','attempt_id','sent_now','send_state'];
+const OUTCOME_FIELDS=['status','effect','receipt_id','task_id','result_ref','message_id','attempt_id','sent_now','send_state','runId','sourceTaskRef'];
 const isObject=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const text=(value,max)=>typeof value==='string'&&value.trim()&&[...value.trim()].length<=max&&!/[\u0000-\u001f\u007f]/u.test(value)?value.trim():null;
 function canonical(value){
@@ -19,13 +19,20 @@ function normalizeScope(scope){
   return {channel,session_id:sessionId,conversation_id:conversationId};
 }
 function normalizeDecision(decision){
-  if(!isObject(decision)||Object.keys(decision).some(key=>!['attention','stance','willingness','choice','basis_source_ids'].includes(key)))
+  if(!isObject(decision)||Object.keys(decision).some(key=>!['attention','stance','willingness','choice','basis_source_ids','self_activity'].includes(key)))
     throw new TypeError('brain_outcome_decision_invalid');
   const attention=text(decision.attention,160),stance=text(decision.stance,160),willingness=decision.willingness,choice=decision.choice;
   const refs=decision.basis_source_ids;
   if(!attention||!stance||!WILLINGNESS.has(willingness)||!CHOICES.has(choice)||!Array.isArray(refs)||refs.length>8
       ||refs.some(ref=>!text(ref,160))||new Set(refs).size!==refs.length)throw new TypeError('brain_outcome_decision_invalid');
-  return {attention,stance,willingness,choice,basis_source_ids:refs.map(ref=>text(ref,160))};
+  const output={attention,stance,willingness,choice,basis_source_ids:refs.map(ref=>text(ref,160))};
+  if(decision.self_activity!==undefined){
+    const activity=decision.self_activity,kinds=new Set(['continue_question','curiosity','explore','draw','rest','wait']);
+    if(!isObject(activity)||Object.keys(activity).sort().join(',')!=='focus,kind,reason'||!kinds.has(activity.kind)
+        ||!text(activity.focus,160)||!text(activity.reason,160))throw new TypeError('brain_outcome_decision_invalid');
+    output.self_activity={kind:activity.kind,focus:text(activity.focus,160),reason:text(activity.reason,160)};
+  }
+  return output;
 }
 function normalizeOutcome(outcome){
   if(!isObject(outcome)||Object.keys(outcome).some(key=>!OUTCOME_FIELDS.includes(key)&&!(key in OUTCOME_ALIASES)))throw new TypeError('brain_outcome_result_invalid');
@@ -38,7 +45,7 @@ function normalizeOutcome(outcome){
       if(typeof inputValue!=='boolean')throw new TypeError('brain_outcome_result_invalid');
       result[key]=inputValue;
     }else{
-      const value=text(inputValue,key==='effect'?240:160);
+      const value=text(inputValue,key==='effect'?240:key==='sourceTaskRef'?200:160);
       if(!value)throw new TypeError('brain_outcome_result_invalid');
       result[key]=value;
     }

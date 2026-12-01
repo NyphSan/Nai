@@ -14,7 +14,7 @@
         "--surface",
         "owner"
       ],
-      "cwd": "./"
+      "cwd": "C:/dev/Nai/plugins/gptniang-core"
     }
   }
 }

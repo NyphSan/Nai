@@ -281,7 +281,8 @@ def load_media_input(root, session_id, relative, *, kind, conversation_id, bot_i
             lines.append(f"{item_kind}:{state}" + (f"({code})" if code else ""))
         status_context = "[附件处理状态：" + "; ".join(lines) + "。未标为可用的附件内容没有提供给模型。]"
         model_context = status_context + ("\n" + model_context if model_context else "")
-    return {"context_text": model_context, "inputs": safe_inputs, "statuses": statuses or [{"status": "ok"}]}
+    return {"context_text": model_context, "inputs": safe_inputs, "statuses": statuses or [{"status": "ok"}],
+            "message_id": message_id}
 
 
 def _load_recent_task_image(root, session_id, reference, *, kind, conversation_id, bot_id):
@@ -458,8 +459,24 @@ def load_media_inputs(root, session_id, current_relative, context_relatives, *, 
         rows.append(_failed("context_media_list_invalid"))
     else:
         for relative in context_relatives:
-            loader = _load_recent_task_image if isinstance(relative, str) and relative.startswith("task-result:") else load_media_input
-            rows.append(loader(root, session_id, relative, kind=kind, conversation_id=conversation_id, bot_id=bot_id))
+            source = relative if isinstance(relative, dict) else None
+            if source is not None and set(source) != {"mediaFile", "sourceId", "senderId", "sourceAt"}:
+                rows.append(_failed("context_media_source_invalid"))
+                continue
+            selected = source["mediaFile"] if source is not None else relative
+            loader = _load_recent_task_image if isinstance(selected, str) and selected.startswith("task-result:") else load_media_input
+            loaded = loader(root, session_id, selected, kind=kind, conversation_id=conversation_id, bot_id=bot_id)
+            if source is not None:
+                source_ok = all(isinstance(source.get(key), str) and source[key].strip()
+                                and len(source[key]) <= maximum and not any(ord(ch) < 32 or ord(ch) == 127 for ch in source[key])
+                                for key, maximum in (("sourceId", 240), ("senderId", 160), ("sourceAt", 64)))
+                source_ok = source_ok and isinstance(loaded.get("message_id"), int)
+                if not source_ok:
+                    loaded = _failed("context_media_source_invalid")
+                else:
+                    loaded["source"] = {"sourceId": source["sourceId"], "senderId": source["senderId"],
+                                         "sourceAt": source["sourceAt"], "messageId": loaded["message_id"]}
+            rows.append(loaded)
     inputs: list[dict[str, str]] = []
     statuses: list[dict[str, str]] = []
     texts: list[str] = []
@@ -494,6 +511,10 @@ def load_media_inputs(root, session_id, current_relative, context_relatives, *, 
             total_bytes += size
         if row["context_text"]:
             section.append(row["context_text"])
+        if manifest_index and isinstance(row.get("source"), dict):
+            source = row["source"]
+            section.insert(0, (f"[历史消息附件，source_id={source['sourceId']}，sender_id={source['senderId']}，"
+                               f"source_at={source['sourceAt']}，message_id={source['messageId']}；是否由本句指代需按语境判断。]"))
         if any(item.get("manifest") == str(manifest_index) and item.get("kind") == "image"
                and item.get("status") == "ready" for item in statuses):
             section.append(f"该组图片按本条附件与近期历史附件顺序提供；此组为{label}，不能当作当前新上传内容。"

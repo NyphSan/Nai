@@ -1082,7 +1082,7 @@ def generate(
                 trial_read_status = "unavailable"
                 trial_read_error = type(exc).__name__
         dialogue_state = None
-        if character_actions and agent_task_ref and not internal_event:
+        if character_actions and agent_task_ref:
             from companion_dialogue_state import read_dialogue_state
             try:
                 peer, _bot = _private_media_identity(root, session_id)
@@ -1107,6 +1107,13 @@ def generate(
             style_feedback_status, trial=trial_context, max_chars=MAX_PROMPT_CHARS - reserve,
             character_actions=character_actions, dialogue_state=dialogue_state, internal_event=internal_event)
         prompt = media_input.append_media_context(prompt, media_context, MAX_PROMPT_CHARS)
+        self_assembly_receipt = None
+        if dialogue_state is not None and dialogue_state.get("acquired_self"):
+            from companion_self_assembly import record_self_assembly
+            self_assembly_receipt = record_self_assembly(root,
+                {"personaId": "wakaba_mutsumi", "sessionId": session_id,
+                 "kind": "private", "conversationId": peer, "botId": _bot},
+                agent_task_ref, dialogue_state, prompt, situation=current)
         if role_card_sha256:
             character_core.record_character_assembly(role_card_sha256, "companion_model.generate")
         probe_module = _probe_module()
@@ -1125,10 +1132,7 @@ def generate(
         if character_actions:
             argv = character_argv(cli_path, config, shared_connection, child_env)
         if agent_task_ref is not None:
-            source_options = {"native_visible": native_execution}
-            if shared_connection:
-                source_options["execution_lifecycle"] = shared_connection.get("execution_lifecycle", "shared")
-                source_options["shared_thread_id"] = shared_connection.get("thread_id", "auto")
+            source_options = character_source_options(shared_connection, native_visible=native_execution)
             source_runtime, agent_run_id = _source_agent_register(root, session_id, agent_task_ref, **source_options)
             if trial_context["refs"] and agent_run_id:
                 try:
@@ -1246,7 +1250,8 @@ def generate(
                 else "assembled")} for ref in trial_context["refs"]],
             "behavior_observed": "unknown", "receipt_persisted": locals().get("trial_receipt_persisted", False)}
     from companion_dialogue_prompt import acquired_self_assembly
-    result["acquired_self"] = acquired_self_assembly(dialogue_state, prompt)
+    if dialogue_state is not None:
+        result["acquired_self"] = self_assembly_receipt or acquired_self_assembly(dialogue_state, prompt)
     return result
 
 
@@ -1301,14 +1306,7 @@ def character_argv(cli_path: Path, config: dict, shared: dict | None, child_env:
     import companion_character_transport as transport
     if shared is None:
         return transport.build_argv(cli_path, config["model"], config["reasoning_effort"])
-    if not isinstance(shared, dict):
-        raise SafeFailure("config_invalid")
-    lifecycle = shared.get("execution_lifecycle", "shared")
-    required = {"node_path", "descriptor_path"} | ({"thread_id"} if lifecycle == "shared" else set())
-    allowed = {"node_path", "descriptor_path", "thread_id", "execution_lifecycle", "fixture_model_provider"}
-    if (lifecycle not in {"shared", "episode"} or not required.issubset(shared)
-            or set(shared)-allowed or (lifecycle == "episode" and "thread_id" in shared)):
-        raise SafeFailure("config_invalid")
+    validate_character_connection(shared)
     try:
         node=Path(shared["node_path"]).resolve(strict=True)
         descriptor=Path(shared["descriptor_path"])
@@ -1318,6 +1316,38 @@ def character_argv(cli_path: Path, config: dict, shared: dict | None, child_env:
         return [str(node),str(PACKAGE_DIR/"desktop-transport"/"owner_stdio_bridge.mjs")]
     except Exception as exc:
         raise SafeFailure("config_invalid") from exc
+
+
+def validate_character_connection(shared: Any) -> str:
+    """Validate the shared owner-bridge binding without accepting a pinned session24h thread."""
+    if not isinstance(shared, dict):
+        raise SafeFailure("config_invalid")
+    lifecycle = shared.get("execution_lifecycle", "shared")
+    required = {"node_path", "descriptor_path"} | ({"thread_id"} if lifecycle == "shared" else set())
+    allowed = {"node_path", "descriptor_path", "thread_id", "execution_lifecycle", "fixture_model_provider"}
+    if (lifecycle not in {"shared", "episode", "session24h"} or not required.issubset(shared)
+            or set(shared)-allowed or (lifecycle in {"episode", "session24h"} and "thread_id" in shared)
+            or any(not isinstance(value, str) or not value for value in shared.values())):
+        raise SafeFailure("config_invalid")
+    return lifecycle
+
+
+def character_shared_thread_id(shared_connection: dict, source_runtime: Any, *, recovery_run_id: str | None = None) -> str | None:
+    """Resolve auto to the exact source-bound selection made by visible-agent registration."""
+    configured = shared_connection.get("thread_id", "auto")
+    selected = source_runtime.selected_shared_thread_id if configured == "auto" else configured
+    if selected and not source_runtime.verify_shared_thread_origin(selected, recovery_run_id=recovery_run_id):
+        raise SafeFailure("config_invalid")
+    return selected
+
+
+def character_source_options(shared_connection: dict | None, *, native_visible: bool) -> dict:
+    options = {"native_visible": native_visible}
+    if shared_connection is not None:
+        lifecycle = validate_character_connection(shared_connection)
+        options["execution_lifecycle"] = lifecycle
+        options["shared_thread_id"] = shared_connection.get("thread_id", "auto")
+    return options
 
 
 def run_character_actor(proc, *, argv, cwd, child_env, cli_launcher, config, prompt, timeout,
@@ -1345,10 +1375,7 @@ def run_character_actor(proc, *, argv, cwd, child_env, cli_launcher, config, pro
             if not source_runtime.fixture or source_runtime.runtime_root.is_relative_to(NATIVE_CWD/"outputs"/"2026-10-27-gpt-companion-roadmap"/"runtime-data") or shared_connection["fixture_model_provider"]!="local_probe":
                 raise SafeFailure("config_invalid")
             provider="local_probe"
-        configured_thread=shared_connection.get("thread_id", "auto")
-        selected=source_runtime.selected_shared_thread_id if configured_thread=="auto" else configured_thread
-        if selected and not source_runtime.verify_shared_thread_origin(selected,recovery_run_id=agent_run_id):
-            raise SafeFailure("config_invalid")
+        selected=character_shared_thread_id(shared_connection,source_runtime,recovery_run_id=agent_run_id)
         reply=transport.run_shared(proc,thread_id=selected,cwd=cwd,model=config["model"],effort=config["reasoning_effort"],prompt=prompt,
             timeout=timeout,sink=sink,native_actions=bound_actions,
             source_label="QQ群" if source_runtime.surface == "group" else "QQ私聊",

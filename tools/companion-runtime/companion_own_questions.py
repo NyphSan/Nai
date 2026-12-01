@@ -13,6 +13,7 @@ import json
 import re
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -245,6 +246,188 @@ def _identity_key(question: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def _read_only_db(path: Path) -> sqlite3.Connection:
+    """Open an existing, non-symlink SQLite file without creating or mutating it."""
+    if path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path:
+        raise ValueError("wake_evidence_unavailable")
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    conn.execute("PRAGMA busy_timeout=500")
+    return conn
+
+
+def _utc(value: Any) -> datetime:
+    if not isinstance(value, str) or not value:
+        raise ValueError("wake_evidence_invalid")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("wake_evidence_invalid") from exc
+    if parsed.tzinfo is None:
+        raise ValueError("wake_evidence_invalid")
+    return parsed.astimezone(timezone.utc)
+
+
+def _same_turn_source(decision: dict[str, Any], outcome: dict[str, Any], run_id: str,
+                      dice_id: str) -> bool:
+    """Accept an explicit verified-run binding, or the legacy exact task basis."""
+    run_values, source_values = [], []
+    for payload in (decision, outcome):
+        for name in ("runId", "run_id"):
+            if name in payload:
+                run_values.append(payload[name])
+        for name in ("sourceTaskRef", "source_task_ref"):
+            if name in payload:
+                source_values.append(payload[name])
+    has_explicit = bool(run_values or source_values)
+    if has_explicit:
+        return (len(run_values) > 0 and len(source_values) > 0
+                and all(value == run_id for value in run_values)
+                and all(value == "task." + dice_id for value in source_values))
+    basis = decision.get("basis_source_ids")
+    return isinstance(basis, list) and "task-result:" + dice_id in basis
+
+
+def resolve_wake_decision(root: str | Path, scope: dict[str, Any], proof: dict[str, Any]) -> dict[str, Any] | None:
+    """Resolve one verified curiosity choice from the exact owner mood-wake run.
+
+    The caller supplies identifiers only. Text and source metadata are always
+    derived from the bound FIFO, visible run, and hash-verified brain outcome.
+    """
+    if (not isinstance(proof, dict) or set(proof) != {"event_id", "action_id"}
+            or not isinstance(proof.get("event_id"), str)
+            or not re.fullmatch(r"mood-dice:[A-Za-z0-9_-]{1,128}", proof["event_id"])
+            or not isinstance(proof.get("action_id"), str)
+            or not re.fullmatch(r"act_[a-f0-9]{64}", proof["action_id"])):
+        return None
+    try:
+        root_path = Path(root).resolve(strict=True)
+        key, encoded = _scope(scope)
+        if scope.get("kind") != "private" or not _owner_scope(root_path, scope):
+            return None
+        # Preserve the exact five-field canonical scope; helpers or the current
+        # worker may carry runtime-only values outside this persistence identity.
+        canonical_scope = json.loads(encoded)
+        event_scope = (f"private-internal:{canonical_scope['sessionId']}:{canonical_scope['conversationId']}"
+                       f":{canonical_scope['botId']}")
+        event_path = root_path / "qq-worker-state" / "companion-events.sqlite"
+        ledger_path = root_path / "qq-worker-state" / "accepted-ledger.sqlite"
+        with closing(_read_only_db(event_path)) as events:
+            if not events.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='companion_event_fifo'").fetchone():
+                return None
+            event = events.execute("""SELECT event_id,scope,kind,run_id,state,execution_state
+                FROM companion_event_fifo WHERE event_id=? AND scope=? AND kind='mood_wake' LIMIT 1""",
+                (proof["event_id"], event_scope)).fetchone()
+            if (event is None or event["state"] != "settled" or event["execution_state"] != "completed"
+                    or not isinstance(event["run_id"], str) or not event["run_id"]):
+                return None
+            if not events.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='companion_mood_dice'").fetchone():
+                return None
+            dice = events.execute("SELECT dice_id,persona_id,event_id FROM companion_mood_dice WHERE event_id=? LIMIT 2",
+                                  (proof["event_id"],)).fetchall()
+            if (len(dice) != 1 or dice[0]["persona_id"] != "nai"
+                    or proof["event_id"] != "mood-dice:" + str(dice[0]["dice_id"])):
+                return None
+        dice_id = str(dice[0]["dice_id"])
+        with closing(_read_only_db(ledger_path)) as ledger:
+            required_runs = {"run_id", "task_ref", "source", "route", "status", "created_at", "updated_at"}
+            required_actions = {"run_id", "task_ref", "source", "route", "action_id", "kind", "status", "turn_closed"}
+            required_outcomes = {"channel", "session_id", "conversation_id", "action_id", "decision_json",
+                                 "action", "outcome_json", "recorded_at", "payload_sha256"}
+            tables = {row[0] for row in ledger.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {"visible_agent_runs", "nai_brain_outcomes"} <= tables:
+                return None
+            columns = {table: {row[1] for row in ledger.execute(f'PRAGMA table_info("{table}")')}
+                       for table in ("visible_agent_runs", "nai_brain_outcomes")}
+            if (not required_runs <= columns["visible_agent_runs"]
+                    or not required_outcomes <= columns["nai_brain_outcomes"]):
+                return None
+            run = ledger.execute("""SELECT run_id,task_ref,source,route,status,created_at,updated_at
+                FROM visible_agent_runs WHERE run_id=? AND task_ref=? AND source='qq_private' AND route='owner' LIMIT 2""",
+                (event["run_id"], "task." + dice_id)).fetchall()
+            if len(run) != 1:
+                return None
+            run = run[0]
+            if run["status"] not in {"completed", "accepted", "silent"}:
+                return None
+            outcome_rows = ledger.execute("""SELECT channel,session_id,conversation_id,action_id,decision_json,action,
+                outcome_json,recorded_at,payload_sha256 FROM nai_brain_outcomes
+                WHERE channel='private' AND session_id=? AND conversation_id=? AND action_id=? LIMIT 2""",
+                (canonical_scope["sessionId"], canonical_scope["conversationId"], proof["action_id"])).fetchall()
+            if len(outcome_rows) != 1:
+                return None
+            outcome_row = outcome_rows[0]
+            action_row = None
+            if "visible_agent_actions" in tables:
+                action_columns = {row[1] for row in ledger.execute('PRAGMA table_info("visible_agent_actions")')}
+                if not required_actions <= action_columns:
+                    return None
+                actions = ledger.execute("""SELECT action_id,kind,status,turn_closed FROM visible_agent_actions
+                        WHERE route='owner' AND task_ref=? AND source='qq_private' AND run_id=? AND action_id=? LIMIT 2""",
+                    ("task." + dice_id, event["run_id"], proof["action_id"])).fetchall()
+                if len(actions) > 1:
+                    return None
+                action_row = actions[0] if actions else None
+            decision = json.loads(outcome_row["decision_json"])
+            outcome = json.loads(outcome_row["outcome_json"])
+            if not isinstance(decision, dict) or not isinstance(outcome, dict):
+                return None
+            recorded_at = _utc(outcome_row["recorded_at"])
+            if not (_utc(run["created_at"]) <= recorded_at <= _utc(run["updated_at"])):
+                return None
+            brain_scope = {"channel": "private", "session_id": canonical_scope["sessionId"],
+                           "conversation_id": canonical_scope["conversationId"]}
+            canonical = lambda value: json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(canonical([brain_scope, canonical(decision), outcome_row["action"],
+                                               canonical(outcome)]).encode("utf-8")).hexdigest()
+            if digest != outcome_row["payload_sha256"]:
+                return None
+            if (decision.get("choice") != outcome_row["action"]
+                    or outcome.get("status") != {"silent": "silent", "reply": "accepted", "task": "accepted"}.get(outcome_row["action"])
+                    or not _same_turn_source(decision, outcome, event["run_id"], dice_id)):
+                return None
+            activity = decision.get("self_activity")
+            if (not isinstance(activity, dict) or set(activity) != {"kind", "focus", "reason"}
+                    or activity.get("kind") != "curiosity"
+                    or not isinstance(activity.get("focus"), str) or not activity["focus"].strip()
+                    or len(activity["focus"].strip()) > 160
+                    or not isinstance(activity.get("reason"), str) or not activity["reason"].strip()
+                    or len(activity["reason"].strip()) > 160):
+                return None
+            if action_row is not None:
+                visible = action_row["status"] == outcome["status"]
+                expected_kind = {"silent": "close"}.get(outcome["status"],
+                    "start_task" if outcome_row["action"] == "task" else "reply")
+                if (not visible or action_row["kind"] != expected_kind or action_row["turn_closed"] != 1):
+                    return None
+            source_hash = outcome_row["payload_sha256"]
+            source = {"kind": "wake_decision", "event_id": proof["event_id"], "source_hash": source_hash,
+                      "occurred_at": outcome_row["recorded_at"], "source_type": "mood_wake",
+                      "outcome": outcome["status"], "evidence_origin": "internal_decision",
+                      "proof_ref": "brain-decision:" + proof["action_id"]}
+            return {"status": "ok", "event_id": proof["event_id"], "action_id": proof["action_id"],
+                    "run_id": event["run_id"], "dice_id": dice_id, "source_hash": source_hash,
+                    "occurred_at": outcome_row["recorded_at"], "choice": outcome_row["action"],
+                    "focus": activity["focus"].strip(), "reason": activity["reason"].strip(),
+                    "source": source}
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
+
+
+def offer_wake_curiosity(root: str | Path, scope: dict[str, Any], proof: dict[str, Any],
+                         now: str | datetime | None = None) -> dict[str, Any]:
+    """Offer curiosity only from an independently reverified owner wake decision."""
+    verified = resolve_wake_decision(root, scope, proof)
+    if verified is None:
+        return {"status": "rejected", "reason": "wake_decision_unverified"}
+    refs = [{"kind": "wake_decision", "event_id": verified["event_id"],
+             "action_id": verified["action_id"], "evidence_role": role}
+            for role in ("interest_basis", "question_basis")]
+    return offer(root, scope, {"question": verified["focus"], "why_care": verified["reason"],
+                  "unknown": verified["focus"], "own_interest": True, "source_refs": refs}, now=now)
+
+
 def _record(row: tuple[Any, ...]) -> dict[str, Any]:
     keys = ("scope_key", "question_id", "revision", "identity_key", "question", "why_care",
             "unknown_json", "state", "first_occurred_at", "registered_at", "updated_at", "last_progress_at",
@@ -274,7 +457,28 @@ def offer(root: str | Path, scope: dict[str, Any], proposal: dict[str, Any],
         initial_agenda_ids = []
         source_kinds = {ref.get("kind") for ref in clean["source_refs"]
                         if isinstance(ref, dict) and isinstance(ref.get("kind"), str)}
-        if "agenda_result" in source_kinds:
+        if "wake_decision" in source_kinds:
+            if source_kinds != {"wake_decision"}:
+                raise ValueError("source_ref_mixed_kinds")
+            source_refs = clean["source_refs"]
+            if (len(source_refs) != 2 or any(not isinstance(ref, dict) or set(ref) !=
+                    {"kind", "event_id", "action_id", "evidence_role"} for ref in source_refs)
+                    or len({(ref.get("event_id"), ref.get("action_id")) for ref in source_refs}) != 1
+                    or {ref.get("evidence_role") for ref in source_refs} != {"interest_basis", "question_basis"}):
+                raise ValueError("wake_source_ref_invalid")
+            verified = resolve_wake_decision(root_path, scope,
+                {"event_id": source_refs[0]["event_id"], "action_id": source_refs[0]["action_id"]})
+            if verified is None:
+                raise ValueError("wake_decision_unverified")
+            refs = [dict(verified["source"], evidence_role=role)
+                    for role in ("interest_basis", "question_basis")]
+            clean.update({"question": verified["focus"], "why_care": verified["reason"],
+                          "unknown": verified["focus"], "public_topic": None,
+                          "public_topic_kind": None, "public_topic_url": None,
+                          "public_topic_status": "no_public_source"})
+            first = verified["occurred_at"]
+            evidence_roles = {"interest_basis", "question_basis"}
+        elif "agenda_result" in source_kinds:
             if source_kinds != {"agenda_result"}:
                 raise ValueError("source_ref_mixed_kinds")
             refs, agenda_occurred_at, material = _verified_agenda_offer(root_path, scope, proposal, clean)
@@ -420,6 +624,45 @@ def list_questions(root: str | Path, scope: dict[str, Any], limit: int = 30) -> 
         return {"status": "ok" if rows else "empty", "items": [_record(row) for row in rows]}
     finally:
         conn.close()
+
+
+def list_registered_wake_decisions(root: str | Path, scope: dict[str, Any]) -> dict[str, Any]:
+    """Read only the source identity keys already attached to this scope's questions."""
+    root_path = Path(root).resolve(strict=True)
+    key, encoded = _scope(scope)
+    if scope.get("kind") != "private" or not _owner_scope(root_path, scope):
+        return {"status": "unavailable", "items": []}
+    database = catalog._database_path(root_path, create=False)
+    with closing(_read_only_db(database)) as conn:
+        _registered(conn, key, encoded)
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (QUESTIONS,)).fetchone():
+            return {"status": "empty", "items": []}
+        rows = conn.execute(f"SELECT sources_json FROM {QUESTIONS} WHERE scope_key=?", (key,)).fetchall()
+        identities: set[tuple[str, str, str]] = set()
+        for row in rows:
+            raw_sources = row["sources_json"]
+            if not isinstance(raw_sources, str) or len(raw_sources.encode("utf-8")) > 4 * 1024 * 1024:
+                return {"status": "unavailable", "items": []}
+            try:
+                sources = json.loads(raw_sources)
+            except (TypeError, ValueError):
+                return {"status": "unavailable", "items": []}
+            if not isinstance(sources, list):
+                return {"status": "unavailable", "items": []}
+            for source in sources:
+                if not isinstance(source, dict) or source.get("kind") != "wake_decision":
+                    continue
+                event_id, source_hash, proof_ref = (source.get("event_id"), source.get("source_hash"),
+                                                     source.get("proof_ref"))
+                if (not isinstance(event_id, str) or not re.fullmatch(r"mood-dice:[A-Za-z0-9_-]{1,128}", event_id)
+                        or not isinstance(source_hash, str) or not _HASH.fullmatch(source_hash)
+                        or not isinstance(proof_ref, str)
+                        or not re.fullmatch(r"brain-decision:act_[a-f0-9]{64}", proof_ref)):
+                    return {"status": "unavailable", "items": []}
+                identities.add((event_id, proof_ref.removeprefix("brain-decision:"), source_hash))
+        items = [{"event_id": event_id, "action_id": action_id, "source_hash": source_hash}
+                 for event_id, action_id, source_hash in sorted(identities)]
+        return {"status": "ok" if items else "empty", "items": items}
 
 
 def _verified_agenda_item(agenda: Any, root: Path, scope: dict[str, Any], agenda_id: str) -> tuple[dict[str, Any], str]:
@@ -845,4 +1088,55 @@ def _load_agenda(root: Path, scope: dict[str, Any]):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _record_reconsideration(conn: sqlite3.Connection, scope_key: str, question_id: str,
+                          revision: int, agenda_id: str, *, now=None) -> dict[str, Any]:
+    """Apply one explicit model choice in the agenda's existing finish transaction.
+
+Read the persisted result itself; the caller cannot supply an alternative
+choice. Saving a clue and merely adopting a suggestion never call this writer.
+"""
+    if not conn.in_transaction:
+        raise ValueError("reconsideration_transaction_required")
+    row = conn.execute("SELECT status,action_kind,result_json,result_hash,started_at,last_trigger_id,"
+        "question_id,question_revision FROM companion_learning_agenda WHERE scope_key=? AND agenda_id=?",
+        (scope_key, agenda_id)).fetchone()
+    if (not row or row[0] != "no_learning" or row[1] != "question_clue_review" or not row[4] or not row[5]
+            or row[6] != question_id or row[7] != revision):
+        raise ValueError("reconsideration_result_unverified")
+    result = json.loads(row[2])
+    if hashlib.sha256(_json(result).encode("utf-8")).hexdigest() != row[3]:
+        raise ValueError("reconsideration_result_unverified")
+    choice = result.get("question_reconsideration")
+    clues = result.get("question_clue_decisions")
+    if (not isinstance(choice, dict) or set(choice) != {"choice", "reason", "brain_choice"}
+            or choice.get("choice") not in {"resume", "keep_put_aside"}
+            or not isinstance(choice.get("reason"), str) or not 1 <= len(choice["reason"].strip()) <= 240
+            or not isinstance(clues, list) or len(clues) != 1
+            or choice["brain_choice"] != ("continue_learning" if choice["choice"] == "resume" else "stop_learning")
+            or choice["choice"] == "resume" and clues[0].get("outcome") != "adopted"):
+        raise ValueError("reconsideration_choice_unverified")
+    current = conn.execute(f"SELECT revision,state FROM {QUESTIONS} WHERE scope_key=? AND question_id=?",
+                           (scope_key, question_id)).fetchone()
+    if current != (revision, "put_aside"):
+        raise ValueError("reconsideration_revision_conflict")
+    stamp = _stamp(now)
+    next_revision = revision + 1 if choice["choice"] == "resume" else revision
+    if choice["choice"] == "resume":
+        changed = conn.execute(f"UPDATE {QUESTIONS} SET state='open',revision=?,updated_at=? "
+            "WHERE scope_key=? AND question_id=? AND revision=? AND state='put_aside'",
+            (next_revision, stamp, scope_key, question_id, revision))
+        if changed.rowcount != 1:
+            raise ValueError("reconsideration_revision_conflict")
+    event = {"kind": "reconsideration", "question_id": question_id, "from_revision": revision,
+             "revision": next_revision, "choice": choice["choice"], "reason": choice["reason"],
+             "clue_id": clues[0]["clue_id"], "clue_hash": clues[0]["clue_hash"],
+             "agenda_id": agenda_id, "result_hash": row[3], "created_at": stamp}
+    action_id = hashlib.sha256(f"reconsideration\0{scope_key}\0{agenda_id}\0{row[3]}".encode()).hexdigest()[:32]
+    conn.execute(f"INSERT OR IGNORE INTO {HISTORY} VALUES(?,?,?,?,?,?,?)",
+        (scope_key, action_id, question_id, next_revision,
+         hashlib.sha256(_json(event).encode()).hexdigest(), _json(event), stamp))
+    return {"status": "resumed" if next_revision != revision else "kept_put_aside",
+            "question_id": question_id, "revision": next_revision}
 

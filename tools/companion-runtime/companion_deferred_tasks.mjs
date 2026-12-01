@@ -596,23 +596,28 @@ export class DeferredTaskStore {
     return {status:'unknown',task:publicTask(this.byTask.get(taskId))};
   }
 
-  interruptRun(runId, { scope, confirmedStopped = false }) {
+  interruptRun(runId, { scope, confirmedStopped = false, ownsTask = () => true }) {
     const route = normalizeScope(scope);
     if (typeof runId !== 'string' || !runId.trim()) fail('run_id_invalid');
     if (confirmedStopped !== true) fail('stop_confirmation_required');
+    if (typeof ownsTask !== 'function') fail('task_owner_predicate_invalid');
     return this.#transaction(() => {
-      const rows = this.db.prepare(`SELECT task_id,status FROM deferred_tasks WHERE session_id=? AND group_id=? AND bot_id=?
+      const rows = this.db.prepare(`SELECT * FROM deferred_tasks WHERE session_id=? AND group_id=? AND bot_id=?
         AND config_version=? AND run_id=? AND status='claimed'`).all(
         route.sessionId, route.groupId, route.botId, route.configVersion, runId);
+      const ownedRows = rows.filter(row => {
+        try { return ownsTask(publicTask(row)) === true; }
+        catch { return false; }
+      });
       const now = this.clock();
       const uncertain = this.#normalizeResult({kind:'outcome',outcome:'uncertain',code:'claim_interrupted',
         summary:'任务执行被中断，结果无法确认。',effect_certainty:'uncertain'});
       const update = this.db.prepare(`UPDATE deferred_tasks SET status='unknown',result_id=?,result_hash=?,result_json=?,
         consumption_state='pending',unknown_reason='claim_interrupted',updated_at=?
         WHERE task_id=? AND run_id=? AND status='claimed' AND result_id IS NULL`);
-      for (const row of rows) update.run(`claim-interrupted:${row.task_id}`, uncertain.hash,
+      for (const row of ownedRows) update.run(`claim-interrupted:${row.task_id}`, uncertain.hash,
         JSON.stringify(uncertain.descriptor), now, row.task_id, runId);
-      return { status: 'interrupted_unknown', taskIds: rows.map(row => row.task_id), count: rows.length };
+      return { status: 'interrupted_unknown', taskIds: ownedRows.map(row => row.task_id), count: ownedRows.length };
     });
   }
 

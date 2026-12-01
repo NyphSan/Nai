@@ -17,6 +17,9 @@ import companion_learning as learning
 
 
 _PLUGIN_REF = re.compile(r"[a-z][a-z0-9-]{0,39}@[A-Za-z0-9._-]{1,20}\Z")
+PERSONA_SELF_SHARING_POLICY = "nai-derived-self-v1"
+_PERSONA_DIRECT_PRIVATE_REFERENCE = re.compile(
+    r"(?:https?://|\b[a-f0-9]{32,64}\b|\bchat:-?\d+\b|\bS[1-6]\b|(?<![A-Za-z])master(?![A-Za-z])|主人|群友|同事|我的朋友|我的家人|某位朋友|某个朋友)", re.IGNORECASE)
 _INTERNAL_INTEREST = re.compile(
     r"我(?!(?:不|没|并不|不太))[^。！？!?\n]{0,28}(?:好奇|感兴趣|在意|想弄明白|想了解|想继续查)"
     r"|(?:还想|想)(?:再|继续)?(?:找|查|弄清|弄明白|了解|看看|追|读|听)"
@@ -285,6 +288,8 @@ def verify_source(conn, scope_key, source):
             or event.get("event_kind") != source["event_kind"] or event.get("outcome")!=source.get("outcome") or not source["facts"]
             or not event.get("facts", "").startswith(source["facts"])):
         raise growth.GrowthStoreError("source_mismatch")
+    # Cross-scope visibility is intentionally unavailable until the canonical
+    # event contract supplies a verified public-source proof.
     return event
 
 
@@ -303,9 +308,11 @@ def _propose(root, conn, scope, scope_key, payload):
     receipts = []
     candidates = proposal["candidates"]
     questions = proposal.get("questions", [])
+    self_changes = proposal.get("self_changes", [])
     if (not isinstance(candidates, list) or len(candidates) > 2
             or not isinstance(questions, list) or len(questions) > 2
-            or not candidates and not questions):
+            or not isinstance(self_changes, list) or len(self_changes) > 2
+            or not candidates and not questions and not self_changes):
         raise growth.GrowthStoreError("candidates_invalid")
     for candidate in candidates:
         evidence = candidate["evidence"]
@@ -355,10 +362,98 @@ def _propose(root, conn, scope, scope_key, payload):
                 question_results.append(own_questions.offer(root, scope, question))
             except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as exc:
                 question_results.append({"status": "unavailable", "error_code": str(exc)[:80]})
-    return {"status": "ok", "receipts": receipts, "questions": question_results}
+    self_results = []
+    if self_changes:
+        if not growth.SELF_GROWTH_RELEASED:
+            self_results = [{"status": "unavailable", "error_code": "acquired_self_not_released"}
+                            for _ in self_changes]
+        else:
+            from companion_growth_reflection import _read_public_character
+            public_character = _read_public_character()
+            supplied_role_hash = proposal.get("role_card_sha256")
+            role_hash_ok = (public_character is not None
+                            and isinstance(supplied_role_hash, str)
+                            and supplied_role_hash == public_character["sha256"])
+            context = proposal.get("self_context", [])
+            if not isinstance(context, list) or len(context) > 3:
+                raise growth.GrowthStoreError("self_context_unverified")
+            for change in self_changes:
+                refs = []
+                source_events = []
+                seen = set()
+                for item in change.get("evidence", []):
+                    source = sources.get(item.get("ref")) if isinstance(item, dict) else None
+                    quote = item.get("quote") if isinstance(item, dict) else None
+                    if (source is None or not isinstance(quote, str) or not quote.strip()
+                            or quote not in source["facts"] or source["event_id"] in seen):
+                        raise growth.GrowthStoreError("self_change_source_mismatch")
+                    event = verify_source(conn, scope_key, source)
+                    refs.append({"event_id": source["event_id"], "source_hash": source["source_hash"]})
+                    source_events.append((source, event))
+                    seen.add(source["event_id"])
+                if not refs:
+                    raise growth.GrowthStoreError("self_change_source_missing")
+                if not role_hash_ok:
+                    self_results.append({"status": "unavailable", "error_code": "role_card_changed"})
+                    continue
+                primary = max(source_events, key=lambda pair: pair[1].get("occurred_at", ""))[0]
+                visibility = change.get("visibility")
+                public_verified = False
+                sharing_policy = None
+                if visibility == "persona":
+                    if change.get("dimension") not in {"understanding", "preference", "expression"}:
+                        self_results.append({"status": "unavailable", "error_code": "persona_dimension_unavailable"})
+                        continue
+                    applicability = change.get("applicability")
+                    if not isinstance(applicability, dict) or applicability.get("speaker_classes"):
+                        self_results.append({"status": "unavailable", "error_code": "persona_scope_detail_unavailable"})
+                        continue
+                    projected_values = [change.get("statement"), change.get("previous_understanding"),
+                                        change.get("counterevidence"), *[
+                                            value for values in applicability.values()
+                                            if isinstance(values, list) for value in values]]
+                    projected_text = "\n".join(value for value in projected_values if isinstance(value, str))
+                    quoted_evidence = [item.get("quote") for item in change.get("evidence", [])
+                                       if isinstance(item, dict) and isinstance(item.get("quote"), str)]
+                    if (_PERSONA_DIRECT_PRIVATE_REFERENCE.search(projected_text)
+                            or any(len(quote) >= 8 and quote in projected_text for quote in quoted_evidence)):
+                        self_results.append({"status": "unavailable", "error_code": "persona_direct_reference"})
+                        continue
+                    sharing_policy = PERSONA_SELF_SHARING_POLICY
+                    public_verified = True
+                state_id = change.get("state_id")
+                expected_revision = change.get("expected_revision")
+                if state_id is not None:
+                    current = next((item for item in context if isinstance(item, dict)
+                                    and item.get("state_id") == state_id
+                                    and item.get("revision") == expected_revision), None)
+                    if current is None or current.get("statement") != change.get("previous_understanding"):
+                        raise growth.GrowthStoreError("self_change_revision_unverified")
+                    if visibility == "persona" and current.get("visibility") != "persona":
+                        self_results.append({"status": "unavailable",
+                                             "error_code": "persona_revision_requires_new_state"})
+                        continue
+                clean_proposal = {key: change[key] for key in (
+                    "dimension", "statement", "previous_understanding", "applicability",
+                    "counterevidence", "visibility", "stability")}
+                try:
+                    receipt = growth.persist_acquired_self(
+                        conn, scope, source_event_id=primary["event_id"], source_hash=primary["source_hash"],
+                        evidence_refs=refs, proposal=clean_proposal, state_id=state_id,
+                        expected_revision=expected_revision,
+                        persona_visibility_verified=public_verified,
+                        role_card_sha256=public_character["sha256"],
+                        sharing_policy=sharing_policy)
+                    if sharing_policy is not None:
+                        receipt = {**receipt, "visibility": "persona", "sharing_policy": sharing_policy}
+                    self_results.append(receipt)
+                except (growth.GrowthStoreError, OSError, sqlite3.Error, ValueError, TypeError) as exc:
+                    self_results.append({"status": "unavailable", "error_code": str(exc)[:80]})
+    return {"status": "ok", "receipts": receipts, "questions": question_results,
+            "self_changes": self_results}
 
 
-def _observe(conn, scope, scope_key, payload, *, semantic_assessor=None):
+def _observe(conn, scope, scope_key, payload, *, semantic_assessor=None, root=None):
     event = payload["event"]
     verify_source(conn, scope_key, event)
     if event["event_kind"] != "chat":
@@ -381,8 +476,46 @@ def _observe(conn, scope, scope_key, payload, *, semantic_assessor=None):
         accepted_receipts.add(receipt)
         accepted_content[receipt]=row["content"]
         normalized_replies.append(row)
-    if not accepted_receipts or not relevant:
+    self_refs=[]
+    request_id=payload.get("request_id")
+    if (isinstance(request_id,str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}",request_id)
+            and any(reply["turn_id"]==request_id for reply in normalized_replies)):
+        usage._ensure_schema(conn)
+        rows=conn.execute("""SELECT u.candidate_id,u.candidate_revision,u.request_id,r.snapshot_json
+            FROM companion_learning_usage_events AS u
+            JOIN growth_candidates AS c ON c.scope_key=u.scope_key AND c.candidate_id=u.candidate_id
+            JOIN growth_revisions AS r ON r.scope_key=u.scope_key AND r.candidate_id=u.candidate_id
+                AND r.revision=u.candidate_revision
+            WHERE u.scope_key=? AND u.request_id=? AND u.stage='prompt_assembled'
+                AND u.run_id='' AND u.turn_id='' AND u.receipt_id=''
+                AND c.kind='acquired_self'
+            ORDER BY u.created_at DESC,u.candidate_id LIMIT 3""",(scope_key,request_id)).fetchall()
+        for candidate_id,revision,assembled_request_id,stored_snapshot in rows:
+            try:
+                snapshot=json.loads(stored_snapshot)
+                summary=snapshot.get("summary") if isinstance(snapshot,dict) else None
+            except (TypeError,json.JSONDecodeError):
+                summary=None
+            if isinstance(summary,str) and summary.strip():
+                self_refs.append({"candidate_id":candidate_id,"revision":revision,
+                                  "request_id":assembled_request_id})
+    combined=[]
+    seen_refs=set()
+    for ref in [*relevant,*self_refs]:
+        if not isinstance(ref,dict) or set(ref)!={"candidate_id","revision","request_id"}:
+            raise growth.GrowthStoreError("usage_refs_invalid")
+        identity=(ref.get("candidate_id"),ref.get("revision"),ref.get("request_id"))
+        if identity not in seen_refs:
+            combined.append(ref);seen_refs.add(identity)
+    if len(combined)>6:
+        raise growth.GrowthStoreError("usage_evidence_invalid")
+    relevant=combined
+    if not accepted_receipts:
         return {"status":"ok","observed":0,"usage_events":0}
+    observed_request_id = payload.get("request_id")
+    typed_request_bound = (isinstance(observed_request_id, str)
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}", observed_request_id)
+        and any(reply["turn_id"] == observed_request_id for reply in normalized_replies))
     items=[]
     usage._ensure_schema(conn)
     for ref in relevant:
@@ -423,8 +556,42 @@ def _observe(conn, scope, scope_key, payload, *, semantic_assessor=None):
         if cached:evidence.append(cached)
         else:pending.append(item)
     reused=len(evidence)
-    if pending:evidence.extend(usage.assess_semantic_use(pending,event,normalized_replies,structured_call=semantic_assessor))
-    count = 0
+    shared = {"pending": [], "cached_count": 0, "bindings": [], "status": "not_requested"}
+    if root is not None and typed_request_bound and growth.SELF_GROWTH_RELEASED:
+        try:
+            from companion_shared_self_usage import load_shared_pending
+            shared = load_shared_pending(root, scope, observed_request_id, normalized_replies)
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            shared = {**shared, "status": "unavailable"}
+    if len(pending) + len(shared["pending"]) > 6:
+        raise growth.GrowthStoreError("usage_evidence_invalid")
+    pending.extend(shared["pending"])
+    memory_count = 0
+    memory_reused = 0
+    if typed_request_bound:
+        from companion_memory_observation import assess_observed_memories
+        memory_result = assess_observed_memories(conn, scope, event, normalized_replies,
+            observed_request_id, pending, structured_call=semantic_assessor)
+        evidence.extend(memory_result["legacy_assessments"])
+        memory_count = memory_result["memory_usage_count"]
+        memory_reused = memory_result["cached_memory_count"]
+    elif pending:
+        evidence.extend(usage.assess_semantic_use(pending,event,normalized_replies,structured_call=semantic_assessor))
+    shared_keys = {(item["candidate_id"], item["revision"], item["request_id"]) for item in shared["pending"]}
+    shared_evidence = [item for item in evidence if (item["candidate_id"], item["revision"], item["request_id"]) in shared_keys]
+    evidence = [item for item in evidence if (item["candidate_id"], item["revision"], item["request_id"]) not in shared_keys]
+    shared_result = {"recorded": 0, "applied": 0}
+    if shared_evidence:
+        from companion_shared_self_usage import persist_shared_assessments
+        try:
+            shared_result = persist_shared_assessments(root, scope, observed_request_id, normalized_replies,
+                [{"candidate_id": item["candidate_id"], "revision": item["revision"],
+                  "run_id": item["run_id"], "turn_id": item["turn_id"], "receipt_id": item["receipt_id"],
+                  "outcome": item["outcome"], "evidence_excerpt": item["excerpt"] if item["outcome"] == "applied" else ""}
+                 for item in shared_evidence], shared["bindings"])
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            shared["status"] = "unavailable"
+    count = shared_result["applied"]
     for item in evidence:
         receipt = (item["run_id"], item["turn_id"], item["receipt_id"])
         if receipt not in accepted_receipts:
@@ -445,7 +612,10 @@ def _observe(conn, scope, scope_key, payload, *, semantic_assessor=None):
             except growth.GrowthStoreError as exc:
                 if str(exc) != "independent_source_required":
                     raise
-    return {"status": "ok", "observed": count, "usage_events": len(evidence), "semantic_reused":reused}
+    return {"status": "ok", "observed": count, "usage_events": len(evidence) + memory_count + shared_result["recorded"],
+            "semantic_reused":reused + memory_reused + shared["cached_count"],
+            "memory_usage_events": memory_count, "shared_self_usage_events": shared_result["recorded"],
+            "shared_self_status": shared["status"]}
 
 
 def dispatch(root, scope, operation, payload):
@@ -465,7 +635,16 @@ def dispatch(root, scope, operation, payload):
         if operation == "propose":
             return _propose(root, conn, scope, scope_key, payload)
         if operation == "outcome":
-            return _observe(conn, scope, scope_key, payload)
+            return _observe(conn, scope, scope_key, payload, root=root)
+        if operation == "self_context":
+            situation = payload.get("situation")
+            speaker_class = payload.get("speaker_class")
+            if not isinstance(situation, str) or not situation.strip() or len(situation) > 500:
+                raise growth.GrowthStoreError("acquired_self_read_invalid")
+            result = growth.read_acquired_self(root, target_scope=scope,
+                authorized_source_scopes=[scope], situation=situation,
+                speaker_class=speaker_class, max_chars=900, limit=3)
+            return result
         if operation == "context":
             query = payload["query"].strip()[:500]
             if not query:
@@ -498,7 +677,7 @@ def dispatch(root, scope, operation, payload):
             return {"status": "ok", "items": items}
         if operation == "usage_context":
             refs=payload.get("refs")
-            if not isinstance(refs,list) or not refs or len(refs)>3:
+            if not isinstance(refs,list) or not refs or len(refs)>6:
                 raise growth.GrowthStoreError("usage_refs_invalid")
             results=[]
             for ref in refs:

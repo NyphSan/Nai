@@ -273,12 +273,14 @@
     if (isObject(wake) && wake.state === 'recorded' && validTime(wake.occurred_at)) {
       const key = `wake:${text(wake.event_id, `${wake.run_id || ''}:${wake.occurred_at}`)}`;
       if (!seen.has(key)) {
-        const choice = wake.role_choice === 'silent' && wake.delivery_status === 'not_sent' ? '选择留白 · not_sent'
+        const quiet = wake.role_choice === 'silent' && wake.delivery_status === 'not_sent';
+        const choice = quiet ? '本次选择不向QQ发言；醒后行动见详情'
           : wake.role_status === 'accepted' ? `已受理 · ${text(wake.delivery_status, '投递未知')}`
           : wake.role_status === 'unknown' || wake.send_state === 'unknown' ? '回执未知'
           : text(wake.role_status, '角色选择未核实');
-        rows.push({key, at: wake.occurred_at, title: '独立人格唤醒机会', detail: `${choice}；此记录不代表 QQ 消息投递。`,
-          source: '同范围心情唤醒与角色回执', kind: 'wake'});
+        rows.push({key, at: wake.occurred_at, title: '独立人格唤醒机会', detail: quiet ? choice : `${choice}；此记录不代表 QQ 消息投递。`,
+          source: '同范围心情唤醒与角色回执',
+          sourceDetail: `role_choice=${text(wake.role_choice, '未记录')}; role_status=${text(wake.role_status, '未记录')}; delivery_status=${text(wake.delivery_status, '未记录')}`, kind: 'wake'});
       }
     }
     rows.sort((a, b) => timeMs(b.at) - timeMs(a.at) || a.key.localeCompare(b.key));
@@ -323,10 +325,13 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '') || day !== todayString()) return false;
     return true;
   }
-  function projectHomeData(status, learning, plugins) {
+  function projectHomeData(status, learning, plugins, acquiredSelf) {
     const statusOk = isObject(status) && status.schema === 'nai-persona-status-v1';
     const learningOk = isObject(learning) && learning.subject === 'nai' && typeof learning.day === 'string';
     const pluginOk = isObject(plugins) && Array.isArray(plugins.plugins);
+    const selfOk = isObject(acquiredSelf) && typeof acquiredSelf.status === 'string'
+      && ['ok', 'empty', 'partial', 'not_released'].includes(acquiredSelf.status)
+      && Array.isArray(acquiredSelf.items);
     const runtime = statusOk ? status.brain?.runtime : null;
     const connection = statusOk ? status.brain?.connection : null;
     const channels = statusOk && Array.isArray(status.channels) ? status.channels : [];
@@ -371,8 +376,98 @@
       learningStatus: learningOk ? learning.status : 'unavailable',
       learningCoverage: learningOk ? learning.coverage : null,
       uses,
-      errors: {status: statusOk ? null : '状态接口返回结构不可用', learning: learningOk ? null : '学习接口返回结构不可用', plugins: pluginOk ? null : '插件状态暂不可读'},
+      acquiredSelf: selfOk ? acquiredSelf : {status: 'unavailable', released: false, items: []},
+      errors: {status: statusOk ? null : '状态接口返回结构不可用', learning: learningOk ? null : '学习接口返回结构不可用', plugins: pluginOk ? null : '插件状态暂不可读', acquiredSelf: selfOk ? null : '自我变化记录暂不可读'},
     };
+  }
+  function renderAcquiredSelf(model) {
+    const host = resetList('selfStateTimeline');
+    if (!host) return;
+    const projection = model.acquiredSelf || {};
+    if (model.errors.acquiredSelf) return clearAndMessage('selfStateTimeline', '自我变化记录暂不可读；未知状态不会显示为空。');
+    if (projection.status === 'not_released' || projection.released === false) {
+      return clearAndMessage('selfStateTimeline', '这项记录功能尚未开放；这里不会用旧习惯或临时心情代填。');
+    }
+    if (!projection.items.length) return clearAndMessage('selfStateTimeline', '目前没有可核实的自我变化记录。');
+    const dimensions = {understanding: '理解', preference: '偏好', expression: '表达'};
+    const stability = {tentative: '暂定', established: '已建立'};
+    for (const item of projection.items.slice(0, 12)) {
+      const card = document.createElement('article');
+      card.className = 'self-state-entry';
+      if (item.sync_status !== 'ok' || typeof item.statement !== 'string' || !item.statement.trim()) {
+        const warning = document.createElement('p'); warning.className = 'self-state-warning';
+        warning.textContent = '这条记录的摘要与自我状态字段不一致，暂不提供纠正入口。'; card.appendChild(warning);
+        host.appendChild(card); continue;
+      }
+      const title = document.createElement('strong'); title.className = 'self-state-title';
+      title.textContent = `${dimensions[item.dimension] || '状态'} · ${stability[item.stability] || '稳定性未核实'}`;
+      card.appendChild(title);
+      const statement = document.createElement('p'); statement.className = 'self-state-statement';
+      statement.textContent = item.statement; card.appendChild(statement);
+      const meta = document.createElement('p'); meta.className = 'self-state-meta';
+      meta.textContent = `修订 ${Number.isInteger(item.revision) ? item.revision : '未核实'} · ${formatTime(item.updated_at)} · ${item.visibility === 'persona' ? '已核验为奈可见' : item.visibility === 'source_scope' ? '限定在原来源范围' : '可见范围未核实'}`;
+      card.appendChild(meta);
+      const histories = Array.isArray(item.history) ? item.history : [];
+      if (histories.length) {
+        const history = document.createElement('p'); history.className = 'self-state-history';
+        const latest = histories[0];
+        const prior = histories.find(entry => entry.revision === item.revision - 1 && typeof entry.summary === 'string');
+        history.textContent = prior && prior.summary !== item.statement
+          ? `上次记录：${prior.summary} · 修订 ${prior.revision} → ${item.revision}`
+          : `最近修订：${latest.action || '记录更新'} · ${formatTime(latest.at)}`;
+        card.appendChild(history);
+      }
+      const sources = Array.isArray(item.basis) ? item.basis : [];
+      const basis = document.createElement('div'); basis.className = 'self-state-basis';
+      const basisTitle = document.createElement('strong'); basisTitle.textContent = '依据'; basis.appendChild(basisTitle);
+      if (!sources.length) {
+        const unavailable = document.createElement('span'); unavailable.textContent = '没有可核的来源摘要。'; basis.appendChild(unavailable);
+      } else for (const source of sources.slice(0, 4)) {
+        const line = document.createElement('span');
+        line.textContent = source.status === 'available'
+          ? `${formatTime(source.at)} · ${text(source.excerpt, '原来源可读，未提供摘要。')}`
+          : '来源暂不可核';
+        basis.appendChild(line);
+      }
+      card.appendChild(basis);
+      const adoption = document.createElement('p'); adoption.className = 'self-state-adoption';
+      const uses = Array.isArray(item.later_use) ? item.later_use.filter(use => use.revision === item.revision) : [];
+      const adopted = uses.some(use => use.stage === 'accepted_reply' && use.outcome === 'positive' && use.receipt === true);
+      adoption.textContent = adopted
+        ? '当前修订有同版本的正向后续使用回执；装配本身仍不等于采用。'
+        : uses.length ? '当前修订有后续使用记录，但没有同版本正向采用回执；装配不等于采用。'
+          : '当前修订尚无可核的后续使用记录；记录或装配不等于采用。';
+      card.appendChild(adoption);
+      const edit = document.createElement('details'); edit.className = 'self-state-edit';
+      const summary = document.createElement('summary'); summary.textContent = '纠正这条记录'; edit.appendChild(summary);
+      const form = document.createElement('form'); form.className = 'self-state-correction'; form.dataset.stateId = item.state_id || ''; form.dataset.revision = String(item.revision || '');
+      const label = document.createElement('label'); label.textContent = '修正后的表述';
+      const input = document.createElement('textarea'); input.maxLength = 240; input.required = true; input.value = item.statement; label.appendChild(input);
+      const save = document.createElement('button'); save.type = 'submit'; save.textContent = '保存修正';
+      const message = document.createElement('span'); message.className = 'self-state-save-message'; message.setAttribute('role', 'status');
+      form.append(label, save, message); edit.appendChild(form); card.appendChild(edit); host.appendChild(card);
+      form.addEventListener?.('submit', async event => {
+        event.preventDefault();
+        if (typeof root.companionRequest !== 'function') { message.textContent = '认证请求入口暂不可用。'; return; }
+        save.disabled = true; message.textContent = '正在保存并核对新修订…';
+        try {
+          const receipt = await root.companionRequest('/api/acquired-self', {
+            method: 'POST', body: {state_id: form.dataset.stateId, revision: Number(form.dataset.revision), summary: input.value.trim()}
+          });
+          message.textContent = `已保存修订 ${Number.isInteger(receipt.revision) ? receipt.revision : '完成'}；正在读取回执。`;
+          await init();
+        } catch (error) {
+          const code = error?.body?.error;
+          if (code === 'acquired_self_not_released') message.textContent = '这项记录功能尚未开放，当前更正没有保存。';
+          else if (error?.status === 409) message.textContent = '记录已变化或暂不可纠正，正在刷新；请核对后再试。';
+          else message.textContent = `保存失败：${text(error?.message, '接口暂不可用')}`;
+          if (error?.status === 409) await init();
+        } finally { save.disabled = false; }
+      });
+    }
+    if (projection.status === 'partial') {
+      const note = document.createElement('p'); note.className = 'self-state-warning'; note.textContent = '部分来源暂不可读，以上只显示已核实记录。'; host.prepend(note);
+    }
   }
   function addTimelineRow(parent, row, learning = false) {
     const entry = document.createElement('div');
@@ -383,6 +478,7 @@
     const title = document.createElement('strong'); title.textContent = row.title; body.appendChild(title);
     const detail = document.createElement('span'); detail.className = 'event-detail'; detail.textContent = row.detail; body.appendChild(detail);
     const source = document.createElement('span'); source.className = 'event-source'; source.textContent = `来源：${row.source}`; body.appendChild(source);
+    if (row.sourceDetail) source.title = row.sourceDetail;
     if (row.candidate) {
       const confirmation = row.candidate.confirmation || {};
       const use = row.candidate.later_use_status || {};
@@ -466,6 +562,7 @@
         candidate: row.item,
       }, true));
     }
+    renderAcquiredSelf(model);
   }
   function renderWake(model) {
     setText('wakeNext', model.wakeNext, '—:—');
@@ -486,25 +583,122 @@
     if (isObject(value) && value.status >= 400) throw Object.assign(new Error('接口读取失败'), {status: value.status});
     return value;
   }
+  const WAKE_STATUS_SCHEMA = 'nai-wake-status-ui-v1';
+  const WAKE_RECORD_STATES = new Set(['recorded', 'unknown', 'unrecorded', 'unavailable', 'empty', 'not_observed']);
+  const WAKE_NEXT_STATES = new Set(['scheduled', 'unscheduled', 'paused', 'disabled', 'unavailable', 'unknown', 'not_observed']);
+  const WAKE_EVENT_STATES = new Set(['queued', 'started', 'settled', 'interrupted', 'cancelled']);
+  const WAKE_ERRORS = new Set(['authorization_required', 'request_failed', 'invalid_response']);
+  const boundedWakeToken = (value, allowed) => typeof value === 'string' && allowed.has(value) ? value : 'unknown';
+  const boundedWakeId = value => {
+    const candidate = typeof value === 'string' ? value : Number.isSafeInteger(value) ? String(value) : '';
+    return candidate.length <= 128 && /^[A-Za-z0-9._:-]+$/.test(candidate) ? candidate : null;
+  };
+  function freezeSnapshot(value) {
+    if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+      Object.values(value).forEach(freezeSnapshot);
+      Object.freeze(value);
+    }
+    return value;
+  }
+  function projectWakeStatus(status, readState = 'current', error = null, readAt = new Date().toISOString()) {
+    const ok = readState === 'current' && isObject(status) && status.schema === 'nai-persona-status-v1'
+      && isObject(status.persona);
+    const wake = ok && isObject(status.persona.last_actual_wake) ? status.persona.last_actual_wake : null;
+    const next = ok && isObject(status.persona.next_wake) ? status.persona.next_wake : null;
+    const occurredAt = validTime(wake?.occurred_at) ? wake.occurred_at : null;
+    const nextSlotAt = validTime(next?.next_slot_at) ? next.next_slot_at : null;
+    const nextTickAt = validTime(next?.next_tick_at) ? next.next_tick_at : null;
+    return freezeSnapshot({
+      schema: WAKE_STATUS_SCHEMA,
+      read_state: readState === 'loading' ? 'loading' : ok ? 'current' : 'unavailable',
+      error: readState === 'loading' ? null : ok ? null : (WAKE_ERRORS.has(error) ? error : 'invalid_response'),
+      observed_at: ok && validTime(status.observed_at) ? status.observed_at : null,
+      read_at: validTime(readAt) ? readAt : null,
+      source: 'persona-status',
+      last_actual_wake: {
+        state: boundedWakeToken(wake?.state, WAKE_RECORD_STATES),
+        dice_id: boundedWakeId(wake?.dice_id),
+        occurred_at: occurredAt,
+        point: Number.isInteger(wake?.point) && wake.point >= 1 && wake.point <= 20 ? wake.point : null,
+        event_state: boundedWakeToken(wake?.event_state, WAKE_EVENT_STATES),
+        ...(boundedWakeId(wake?.event_id) ? {event_id: boundedWakeId(wake.event_id)} : {}),
+      },
+      next_wake: {
+        state: boundedWakeToken(next?.state, WAKE_NEXT_STATES),
+        next_slot_at: nextSlotAt,
+      },
+      next_tick_at: nextTickAt,
+    });
+  }
+  let wakeStatusSnapshot = projectWakeStatus(null, 'loading');
+  function publishWakeStatus(snapshot) {
+    wakeStatusSnapshot = snapshot;
+    if (typeof root.dispatchEvent === 'function' && typeof root.CustomEvent === 'function') {
+      root.dispatchEvent(new root.CustomEvent('nai:wake-status', {detail: snapshot}));
+    }
+  }
+  function wakeStatusFailure(result) {
+    if (result?.status !== 'rejected') return 'invalid_response';
+    const status = result.reason?.status;
+    return status === 401 || status === 403 ? 'authorization_required' : 'request_failed';
+  }
   let loading = false;
   async function init() {
     if (loading) return;
     if (typeof root.companionRequest !== 'function' || typeof document === 'undefined') return;
     loading = true;
-    const paths = ['/api/persona-status', '/api/learning-home', '/api/admin-plugins'];
+    if (wakeStatusSnapshot.read_state !== 'current') publishWakeStatus(projectWakeStatus(null, 'loading'));
+    const paths = ['/api/persona-status', '/api/learning-home', '/api/admin-plugins', '/api/acquired-self'];
     try {
       const results = await Promise.allSettled(paths.map(request));
       const unpack = index => results[index].status === 'fulfilled' ? results[index].value : null;
-      const model = projectHomeData(unpack(0), unpack(1), unpack(2));
+      const statusResult = results[0];
+      const statusValue = statusResult.status === 'fulfilled' ? statusResult.value : null;
+      const statusSchemaOk = isObject(statusValue) && statusValue.schema === 'nai-persona-status-v1' && isObject(statusValue.persona);
+      publishWakeStatus(statusSchemaOk
+        ? projectWakeStatus(statusValue, 'current')
+        : projectWakeStatus(null, 'unavailable', wakeStatusFailure(statusResult)));
+      const model = projectHomeData(unpack(0), unpack(1), unpack(2), unpack(3));
       if (results[0].status === 'rejected') model.errors.status = '个人状态暂不可读';
       if (results[1].status === 'rejected') model.errors.learning = '学习与关注记录暂不可读';
       if (results[2].status === 'rejected') model.errors.plugins = '插件状态暂不可读';
+      if (results[3].status === 'rejected') model.errors.acquiredSelf = '自我变化记录暂不可读';
       render(model);
     } finally { loading = false; }
   }
 
-  root.NAIHomeData = {projectHomeData, render, formatTime, init};
+  function bindGrowthTab() {
+    const entries = [
+      [document.getElementById('historyTab'), document.getElementById('activityTimeline')],
+      [document.getElementById('learningTab'), document.getElementById('learningTimeline')],
+      [document.getElementById('selfStateTab'), document.getElementById('selfStateTimeline')],
+    ].filter(([button, panel]) => button && panel);
+    if (entries.length !== 3) return;
+    const select = (index, focus = false) => entries.forEach(([button, panel], current) => {
+      const active = current === index;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      panel.hidden = !active;
+      if (active && focus) button.focus();
+    });
+    entries.forEach(([button], index) => {
+      button.addEventListener('click', () => select(index));
+      button.addEventListener('keydown', event => {
+        let next = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % entries.length;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index + entries.length - 1) % entries.length;
+        if (event.key === 'Home') next = 0;
+        if (event.key === 'End') next = entries.length - 1;
+        if (next !== null) { event.preventDefault(); select(next, true); }
+      });
+    });
+  }
+
+  root.NAIWakeStatus = Object.freeze({getSnapshot: () => wakeStatusSnapshot});
+  root.NAIHomeData = {projectHomeData, render, renderAcquiredSelf, formatTime, init, projectWakeStatus};
   if (typeof document !== 'undefined') {
+    bindGrowthTab();
     init();
     let timer = null;
     const startRefresh = () => {

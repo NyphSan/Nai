@@ -87,7 +87,7 @@ export function readEpisodeContext({db,scope,currentSourceId=null,limit=6,maxCha
   ensureTable(db);const boundScope=scopeKey(scope);
   if(!Number.isInteger(limit)||limit<0||limit>MAX_ROWS||!Number.isInteger(maxChars)||maxChars<0||maxChars>60000)throw Error('episode_budget_invalid');
   const current=currentSourceId==null?null:boundedText(currentSourceId,MAX_SOURCE,'source_id');
-  if(limit===0||maxChars===0)return {status:'ok',messages:[],contextMediaFiles:[],truncated:false};
+  if(limit===0||maxChars===0)return {status:'ok',messages:[],contextMediaFiles:[],contextMediaCandidates:[],truncated:false};
   let rows=db.prepare(`SELECT source_id,source_digest,sender_id,role,content,recorded_at,source_at,media_file,receipt_json FROM conversation_records
     WHERE scope_key=? AND (? IS NULL OR source_id<>?) ORDER BY recorded_at DESC,source_id DESC LIMIT ?`).all(boundScope,current,current,allowRecord?MAX_ROWS:limit);
   if(allowRecord)rows=rows.filter(allowRecord).slice(0,limit);
@@ -110,9 +110,11 @@ export function readEpisodeContext({db,scope,currentSourceId=null,limit=6,maxCha
     if(task)media.push(`task-result:${task[1]}`);
   }
   for(const row of [...selected].reverse())if(row.media_file&&media.length<MAX_MEDIA&&!media.includes(row.media_file))media.push(row.media_file);
+  const contextMediaCandidates=[...selected].reverse().filter(row=>row.role==='user'&&typeof row.media_file==='string'&&row.media_file)
+    .map(row=>({mediaFile:row.media_file,sourceId:row.source_id,senderId:row.sender_id,sourceAt:row.source_at||row.recorded_at}));
   return {status:'ok',messages:selected.map(row=>({role:row.role,content:row.content,sourceId:row.source_id,
     senderId:row.sender_id,timestamp:row.source_at||row.recorded_at,...(row.media_file?{mediaFile:row.media_file}:{}),
-    ...(row.receipt_json?{receipt:JSON.parse(row.receipt_json)}:{})})),contextMediaFiles:media,truncated};
+    ...(row.receipt_json?{receipt:JSON.parse(row.receipt_json)}:{})})),contextMediaFiles:media,contextMediaCandidates,truncated};
 }
 
 export function readEpisodeSource({db,scope,sourceId,digest}){

@@ -22,3 +22,5 @@ body:is([data-theme="night"],[data-theme="stardust"]) #questionDetail { backgrou
 #questionDetail a, #questionDetail output { font-size:12px; color:var(--accent-2); }
 #questionDetail button { color:inherit; background:transparent; padding:6px 13px; border:1px solid var(--line); border-radius:3px; }
 #questionDetail button:disabled { opacity:.5; }
+#questionDetail form.clue-closed { border-top:1px solid var(--line); margin-top:12px; padding-top:4px; }
+#questionDetail form.clue-closed textarea { opacity:.55; }

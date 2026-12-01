@@ -9,7 +9,7 @@ const PYTHON='C:/Users/LocalUser/.cache/codex-runtimes/codex-primary-runtime/dep
 
 export function runEpisodeArchiveMaintenance({root,sessionId,surface,groupId=null,spawnProcess=spawn,timeoutMs=20000,signal=null}={}){
   try{
-    if(characterExecutionLifecycle(root)!=='episode')return Promise.resolve({status:'skipped',code:'not_episode_mode'});
+    if(!['episode','session24h'].includes(characterExecutionLifecycle(root)))return Promise.resolve({status:'skipped',code:'lifecycle_not_maintained'});
     const binding=characterConnectionFile(root);if(!binding)return Promise.resolve({status:'skipped',code:'binding_unavailable'});
     if(!path.isAbsolute(root)||typeof sessionId!=='string'||!sessionId||!['owner','group'].includes(surface)
       ||surface==='group'&&(!/^[1-9]\d*$/.test(groupId??'')))return Promise.resolve({status:'skipped',code:'scope_invalid'});

@@ -29,7 +29,7 @@ import { EventDispatchError, openEventTurns } from './companion_event_turn.mjs';
 import { relatedPersonaAppearance } from './companion_appearance_context.mjs';
 import { conversationMoodWriter,currentDailyMood } from './companion_internal_turns.mjs';
 import { createGrowthRuntime } from './companion_growth_runtime.mjs';
-import { characterConnectionFile, characterExecutionLifecycle } from './companion_character_config.mjs';
+import { characterConnectionFile, characterExecutionFinalizerEnabled } from './companion_character_config.mjs';
 import { createEpisodeFinalizer } from './companion_episode_finalizer.mjs';
 import { runEpisodeArchiveMaintenance } from './companion_episode_maintenance.mjs';
 import { normalizeInbound, renderInboundText, asInboundMessageEvent } from './companion_inbound_message.mjs';
@@ -343,6 +343,22 @@ function bareDrawingCommand(text,envelope) {
 }
 function drawingAuthorized(config) {return config.worker.drawing_enabled===true&&typeof config.route.drawing_authorization_ref==='string'&&!!config.route.drawing_authorization_ref.trim()&&sendAuthorized(config);}
 function hasInboundAttachments(envelope) { return Array.isArray(envelope?.segments) && envelope.segments.some(segment => segment?.type !== 'text'); }
+export function selectGroupContextMediaCandidates(candidates,{currentMedia=false}={}) {
+  if(currentMedia||!Array.isArray(candidates))return [];
+  const selected=[];
+  for(const row of candidates){
+    if(!row||typeof row!=='object'||Array.isArray(row))continue;
+    const {mediaFile,sourceId,senderId,sourceAt}=row;
+    if([mediaFile,sourceId,senderId,sourceAt].some(value=>typeof value!=='string'||!value.trim()||value.length>500||/[\u0000-\u001f]/.test(value)))continue;
+    selected.push({mediaFile,sourceId,senderId,sourceAt});
+    if(selected.length===1)break;
+  }
+  return selected;
+}
+export function selectGroupContextTaskResultFiles(files) {
+  return Array.isArray(files)?files.filter(value=>typeof value==='string'
+    &&/^task-result:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)).slice(0,1):[];
+}
 function persistInboundManifest(root,envelope,manifest){
   try{return persistInboundMediaManifest(root,envelope,manifest);}
   catch{throw new GroupWorkerError('media_manifest_write_failed');}
@@ -391,7 +407,7 @@ async function productionTransportFactory() {
 }
 export function productionModelGenerator(root,config,{sharedConnectionFile=null,spawnImpl=spawn}={}) {
   if(sharedConnectionFile!==null&&(typeof sharedConnectionFile!=='string'||!path.isAbsolute(sharedConnectionFile)))throw new GroupWorkerError('shared_connection_invalid');
-  return async ({messages,agentTaskRef=null,actions=null,mediaFile=null,contextMediaFiles=[],taskResultImage=null})=>{
+  return async ({messages,agentTaskRef=null,actions=null,mediaFile=null,contextMediaSources=[],contextMediaFiles=[],taskResultImage=null})=>{
     const modelConfig=readJson(path.join(root,'model-group.json'));
     const inheritedSharedFile=characterConnectionFile(root);
     const actorMode=modelConfig.character_actions_enabled===true||inheritedSharedFile!==null;
@@ -414,7 +430,9 @@ export function productionModelGenerator(root,config,{sharedConnectionFile=null,
     const args=['-X','utf8','-B',MODEL_SCRIPT,'--root',root,'generate','--session-id',config.sessionId,'--group-id',config.groupId,'--bot-id',config.botId,'--text-file',`staging/${textName}`,'--history-file',`staging/${historyName}`,
       ...(typeof mediaFile==='string'&&mediaFile?['--media-file',mediaFile]:[]),
       ...(taskImageName?['--task-result-image-file',`staging/${taskImageName}`]:[]),
-      ...(Array.isArray(contextMediaFiles)?contextMediaFiles.slice(0,2).flatMap(value=>typeof value==='string'?['--context-media-file',value]:[]):[]),
+      ...(Array.isArray(contextMediaFiles)?contextMediaFiles.slice(0,1).flatMap(value=>typeof value==='string'?['--context-media-file',value]:[]):[]),
+      ...(Array.isArray(contextMediaSources)?contextMediaSources.slice(0,1).flatMap(value=>value&&typeof value==='object'
+        ?['--context-media-source-json',JSON.stringify(value)]:[]):[]),
       ...(agentTaskRef ? ['--agent-task-ref',agentTaskRef] : []),...(actorMode?['--character-actions']:[]),
       ...(selectedSharedFile?['--shared-connection-file',selectedSharedFile]:[])];
     const child=spawnImpl(PYTHON,args,{cwd:PACKAGE_DIR,windowsHide:true,stdio:['ignore','pipe','ignore'],...(bridge?{env:{...process.env,...bridge.env}}:{})});let out='',settled=false;
@@ -456,7 +474,7 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
   if(!config||config.disabled)return {status:config?.disabled?'disabled':'foreign'};
   if(typeof transportFactory!=='function'||typeof modelGenerator!=='function'||typeof sendReply!=='function')throw new GroupWorkerError('adapters_required');
   const store=stateStore(root,config), controlAtStart=readControlFile(root,store.control,config);
-  const episodeFinalizer=createEpisodeFinalizer({root,sessionId,enabled:characterExecutionLifecycle(root)==='episode',finalize:finalizeEpisode,
+  const episodeFinalizer=createEpisodeFinalizer({root,sessionId,enabled:characterExecutionFinalizerEnabled(root),finalize:finalizeEpisode,
     maintain:args=>maintainEpisodeArchive({...args,surface:'group',groupId:config.groupId})});
   const episodeScope=`group:${sessionId}:${config.groupId}:${config.botId}`;
   let eventTurns;
@@ -820,6 +838,7 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
       }
       let mediaFile=typeof job.media_file==='string'?job.media_file:null,mediaStatuses=[];
       const hasAttachments=hasInboundAttachments(job.inbound_envelope);
+      const mediaAddressed=job.inbound_envelope?.segments?.some(segment=>['image','reply'].includes(segment.type))===true;
       let mediaLease=false;
       if(hasAttachments&&!mediaFile&&typeof prepareInput==='function'){
         // Keep deferred result turns behind this durable job for the entire media preparation window.
@@ -843,10 +862,11 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
       store.write(key,{...job,status:'generating',...metadata});
       const characterTasks=getCharacterTasks();
       const sceneMessages=bounded.messages.map((row,index)=>index===bounded.messages.length-1&&mediaFile?{...row,mediaFile}:row);
-      const contextMediaFiles=(durableContext.status==='ok'?durableContext.contextMediaFiles:[]).slice(0,2);
+      const contextMediaSources=selectGroupContextMediaCandidates(durableContext.status==='ok'?durableContext.contextMediaCandidates:[],
+        {currentMedia:hasAttachments||mediaAddressed||Boolean(mediaFile)});
+      const contextMediaFiles=selectGroupContextTaskResultFiles(durableContext.status==='ok'?durableContext.contextMediaFiles:[]);
       const sourceCount=sceneMessages.filter(row=>row.role==='user').length;
       const drawingText=job.inbound_envelope?.ownText??job.text;
-      const mediaAddressed=job.inbound_envelope?.segments?.some(segment=>['image','reply'].includes(segment.type))===true;
       const drawIntent=drawingRequestIntent(drawingText,{hasImageReference:mediaAddressed});
       const drawingRequested=drawIntent!==null&&(drawIntent!=='edit'||mediaAddressed
         ||job.drawing_addressed===true||/(?:图|画|这张|那张|image|picture)/iu.test(drawingText));
@@ -859,6 +879,7 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
       const turnCharacter=typeof brainCharacter==='function'?brainCharacter():brainCharacter;
       const actions=createBoundCharacterActions({
         publicCharacter:turnCharacter,recordBrainOutcome:brainOutcome,
+        allowOrdinaryGroupReplyWithoutDecision:true,
         brainContract:turnCharacter?{constraints:{explicit_request:drawingRequested===true}}:null,
         protocol:globalThis.process.env.COMPANION_ACTOR_PROTOCOL==='2'?2:1,
         current:()=>controlCurrent(job.control_revision)&&configCurrent(),
@@ -878,7 +899,7 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
             guidance:'最后一条是这次阅读的触发点。群里可能同时在聊几件事，按消息来源和前后关系分清话题；可参与较早的相关话题、接最后一句，或选择留白。'},
           stickers:stickerChoices(root,sessionId),
           tasks:deferredStore?recentCharacterTaskSnapshot({store:deferredStore,scope:deferredScope(),limit:5}):[],media:mediaStatuses},
-        memory:args=>learning.memory(args,{speakerId:job.sender_id}),
+        memory:args=>learning.memory(args,{speakerId:job.sender_id,requestId:key}),
         onObserve:observedScene=>{lease.markSceneObserved(key,sourceCount);(observedScene=>{const prior=store.read(key)??job;store.write(key,{...prior,growth_context_assembled:(observedScene?.own_growth??[]).filter(row=>typeof row.candidate_id==='string'&&Number.isSafeInteger(row.revision)).slice(0,3).map(row=>({candidate_id:row.candidate_id,revision:row.revision,request_id:key}))});})(observedScene);},
         findStickers:query=>searchStickerChoices(root,sessionId,query),
         findAttachments:query=>findAttachmentsForRole(root,
@@ -887,7 +908,8 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
         availableTasks:drawingAvailable?['drawing']:[],requireDrawingIntentWhenUnhinted:true,
         drawingSourceText:drawingText,
         drawingReferences:drawingAvailable?bindDrawingReferences(root,
-          {sessionId,kind:'group',conversationId:config.groupId,botId:config.botId},mediaFile,[],job.inbound_envelope?.messageId,
+          {sessionId,kind:'group',conversationId:config.groupId,botId:config.botId},mediaFile,
+          contextMediaSources.map(row=>row.mediaFile),job.inbound_envelope?.messageId,
           {generatedCandidates:drawIntent==='new'?[]:recentDrawingCandidates(getDeferredStore(),deferredScope(),String(job.sender_id),drawIntent==='resend')}):null,
         startTask:characterTasks?args=>characterTasks.start({...args,sourceTaskRef:key,
           sourceSenderId:String(job.sender_id??'unknown'),sourceMessageId:String(job.message_id??''),
@@ -913,7 +935,8 @@ export async function runGroupWorker({root:rootPath,sessionId,transportFactory,m
         }
       });
       try {if(!mediaLease)modelInFlight++;reply=await modelGenerator({sessionId,groupId:config.groupId,messages:projectEpisodeMessages(bounded.messages),agentTaskRef:key,actions,
-        ...(mediaFile?{mediaFile}:{}),...(contextMediaFiles.length?{contextMediaFiles}:{})});}catch(error){
+        ...(mediaFile?{mediaFile}:{}),...(contextMediaSources.length?{contextMediaSources}:{}),
+        ...(contextMediaFiles.length?{contextMediaFiles}:{})});}catch(error){
         let persisted=store.read(key)??{};
         if(globalThis.process.env.COMPANION_ACTOR_PROTOCOL==='2'&&persisted.turn_closed===true){
           const rows=persisted.actor_actions??[];

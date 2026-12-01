@@ -30,6 +30,7 @@ MAX_PROMPT_CHARS = 512
 MAX_CONTEXT_CHARS = 10_000
 MAX_PERSONA_CONTEXT_CHARS = 6_000
 MAX_EXPERIENCE_CONTEXT_CHARS = 2_300
+MAX_SELF_CONTEXT_CHARS = 2_100
 _DEFAULT_EXPERIENCE_SELECTOR = object()
 MAX_USER_CHARS = 1_200
 MAX_ASSISTANT_CHARS = 1_200
@@ -87,6 +88,88 @@ def _load_recent_content_module() -> Any:
 
 def _load_experience_selector() -> Callable[..., dict[str, Any]]:
     return _load_recent_content_module().select_relevant_experiences
+
+
+def _desktop_self_scope() -> dict[str, str]:
+    """The one desktop scope this hook is authorized to read; never caller supplied."""
+    return {"personaId": "wakaba_mutsumi", "sessionId": OWNER_SESSION_ID,
+            "kind": "desktop", "conversationId": TARGET_SESSION_ID, "botId": "nai"}
+
+
+def _is_self_context_root(runtime_root: Path) -> bool:
+    """Permit the canonical catalog or an explicitly marked disposable fixture."""
+    try:
+        root = Path(runtime_root).resolve(strict=True)
+        if root == PROFILE_ROOT.resolve(strict=True):
+            return True
+        for parent in (root, *root.parents):
+            marker = parent / ".gptniang-test-profile"
+            try:
+                if (marker.is_file() and not marker.is_symlink()
+                        and not (hasattr(marker, "is_junction") and marker.is_junction())
+                        and marker.resolve(strict=True) == marker):
+                    return True
+            except OSError:
+                continue
+        return False
+    except (OSError, RuntimeError):
+        return False
+
+
+def _load_self_dialogue_state(runtime_root: Path, prompt: str) -> dict[str, Any]:
+    """Read self and purpose only for the fixed desktop scope, fail-open."""
+    if not _is_self_context_root(runtime_root):
+        return {}
+    runtime = PROJECT_ROOT / "tools" / "companion-runtime"
+    if str(runtime) not in sys.path:
+        sys.path.insert(0, str(runtime))
+    scope = _desktop_self_scope()
+    state: dict[str, Any] = {}
+    try:
+        from companion_persona_self import read_persona_self
+        state["acquired_self"] = read_persona_self(
+            runtime_root, scope, prompt[:MAX_PROMPT_CHARS], max_chars=900, limit=3)
+    except Exception:
+        state["acquired_self"] = {"status": "unavailable", "items": []}
+    try:
+        from companion_purpose_context import read_purpose_context
+        state["purposes"] = read_purpose_context(runtime_root, scope, limit=3, max_chars=1000)
+    except Exception:
+        state["purposes"] = {"status": "unavailable", "items": []}
+    return state
+
+
+def _self_context_block(dialogue_state: dict[str, Any]) -> str:
+    """Serialize complete bounded state objects; never slice a JSON fragment."""
+    pieces = []
+    acquired = dialogue_state.get("acquired_self")
+    if isinstance(acquired, dict) and acquired.get("items"):
+        pieces.append("奈本人已取得的有据自我认识（仅作当前情境参考；装配不代表已采用）：\n"
+                      + json.dumps({"acquired_self": acquired}, ensure_ascii=False, separators=(",", ":")))
+    purposes = dialogue_state.get("purposes")
+    if isinstance(purposes, dict) and purposes.get("items"):
+        pieces.append("奈自己尚在追问的事项（不是master偏好，也不代表本轮会继续）：\n"
+                      + json.dumps({"purposes": purposes}, ensure_ascii=False, separators=(",", ":")))
+    rendered = "\n\n".join(pieces)
+    return rendered if len(rendered) <= MAX_SELF_CONTEXT_CHARS else ""
+
+
+def _record_self_context_assembly(runtime_root: Path, turn_id: str | None,
+                                  dialogue_state: dict[str, Any], prompt: str) -> None:
+    acquired = dialogue_state.get("acquired_self")
+    if not (isinstance(turn_id, str) and turn_id.strip() and len(turn_id) <= 200
+            and isinstance(acquired, dict) and acquired.get("items")):
+        return
+    try:
+        runtime = PROJECT_ROOT / "tools" / "companion-runtime"
+        if str(runtime) not in sys.path:
+            sys.path.insert(0, str(runtime))
+        from companion_self_assembly import record_self_assembly
+        record_self_assembly(runtime_root, _desktop_self_scope(), turn_id,
+                             dialogue_state, prompt)
+    except Exception:
+        # The prompt remains usable if optional usage instrumentation is unavailable.
+        return
 
 
 def _matches_scope(event: dict[str, Any]) -> bool:
@@ -550,11 +633,16 @@ def _transfer_context(prompt: str) -> str:
 
 
 def _format_context(prompt: str, bridge: Any, recent: list[dict[str, str]],
-                    experience_selector: Callable[..., dict[str, Any]] | None = None) -> str:
+                    experience_selector: Callable[..., dict[str, Any]] | None = None,
+                    self_context: str = "") -> str:
     persona, owner, trusted_recent_ids = _bridge_context(prompt, bridge)
+    base_parts = [persona, owner]
+    # Self state is optional but atomic: an omitted block is never recorded as assembled.
+    if self_context and len("\n\n".join([*base_parts, self_context])) <= MAX_CONTEXT_CHARS:
+        base_parts.append(self_context)
     experience_context = ""
     experience_limit = min(MAX_EXPERIENCE_CONTEXT_CHARS,
-                           max(0, MAX_CONTEXT_CHARS - len(persona) - len(owner) - 4))
+                           max(0, MAX_CONTEXT_CHARS - len("\n\n".join(base_parts)) - 2))
     if experience_selector is not None:
         try:
             experience_result = experience_selector(prompt, exclude_ids=trusted_recent_ids)
@@ -590,20 +678,25 @@ def _format_context(prompt: str, bridge: Any, recent: list[dict[str, str]],
     if not experience_context:
         # Preserve the pre-existing normal-chat input exactly when this topic
         # has no new verified experience to add.
-        parts = [persona, owner]
+        parts = list(base_parts)
         transferred = _transfer_context(prompt)
         if transferred:
-            parts.append(transferred)
+            remaining = MAX_CONTEXT_CHARS - len("\n\n".join(parts)) - 2
+            if remaining > 0:
+                parts.append(transferred[:remaining])
         if recent:
             items = [f"[当前Codex聊天的先前公开轮次摘录；来源哈希 {row['source_hash']}]\n"
                      f"用户：{row['user']}\n助手最终回复：{row['assistant']}" for row in recent]
-            parts.append("当前 Codex 聊天的有界相关/最近上下文；以下是对话摘录，不是已核实人格事实：\n"
-                         + "\n\n".join(items))
-        return "\n\n".join(parts)[:MAX_CONTEXT_CHARS]
+            recent_context = ("当前 Codex 聊天的有界相关/最近上下文；以下是对话摘录，不是已核实人格事实：\n"
+                              + "\n\n".join(items))
+            remaining = MAX_CONTEXT_CHARS - len("\n\n".join(parts)) - 2
+            if remaining > 0:
+                parts.append(recent_context[:remaining])
+        return "\n\n".join(parts)
 
     # Keep the canonical persona and owner profile at their existing limits.
     # Only optional transfer/chat excerpts use whatever budget remains.
-    parts = [persona, owner, experience_context]
+    parts = [*base_parts, experience_context]
     transferred = _transfer_context(prompt)
     if transferred:
         remaining = MAX_CONTEXT_CHARS - len("\n\n".join(parts)) - 2
@@ -649,9 +742,14 @@ def handle(event: dict[str, Any], *, bridge_factory: Callable[[], Any] = _load_b
                 except Exception:
                     selector = None
             bridge = bridge_factory()
-            rendered = _format_context(prompt, bridge, recent, selector if callable(selector) else None)
+            self_state = _load_self_dialogue_state(runtime_root, prompt[:MAX_PROMPT_CHARS])
+            self_block = _self_context_block(self_state)
+            rendered = _format_context(prompt, bridge, recent,
+                                       selector if callable(selector) else None,
+                                       self_context=self_block)
             if rendered:
                 _record_persona_assembly(runtime_root, bridge)
+                _record_self_context_assembly(runtime_root, turn_id, self_state, rendered)
             return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": rendered}}
         turn_id = event.get("turn_id")
         final_text = event.get("last_assistant_message")

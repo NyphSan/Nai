@@ -1,0 +1,6 @@
+{
+  "id": "nai-drawing",
+  "version": "1",
+  "capabilities": ["drawing"],
+  "entry": "provider.mjs"
+}

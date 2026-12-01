@@ -265,6 +265,7 @@ def build_brain_context(scene: Mapping[str, Any], sources: Sequence[Mapping[str,
         raw_constraints = {}
     constraints = {name: raw_constraints.get(name) is True for name in
                    ("mandatory_receipt", "explicit_request", "urgent", "direct_question")}
+    constraints["self_activity_required"] = raw_constraints.get("self_activity_required") is True
     raw_choices = constraints_input.get("choices", CHOICES)
     choices = [choice for choice in CHOICES if isinstance(raw_choices, (list, tuple)) and choice in raw_choices]
     if not choices:
@@ -283,6 +284,7 @@ def validate_brain_decision(decision: Any, context: Any, action: str | None = No
     if not isinstance(decision, Mapping):
         return {"ok": False, "errors": ["decision_invalid"], "decision": None}
     attention, stance, willingness, choice = (decision.get(key) for key in ("attention", "stance", "willingness", "choice"))
+    activity = decision.get("self_activity")
     if _text(attention, 160) is None: errors.append("attention_invalid")
     if _text(stance, 160) is None: errors.append("stance_invalid")
     if willingness not in WILLINGNESS: errors.append("willingness_invalid")
@@ -299,6 +301,17 @@ def validate_brain_decision(decision: Any, context: Any, action: str | None = No
     if len(set(refs)) != len(refs): errors.append("basis_source_duplicate")
     constraints = contract.get("constraints", {}) if isinstance(contract, Mapping) else {}
     if not isinstance(constraints, Mapping): constraints = {}
+    activity_kinds = {"continue_question", "curiosity", "explore", "draw", "rest", "wait"}
+    if constraints.get("self_activity_required") is True or activity is not None:
+        if (not isinstance(activity, Mapping) or set(activity) != {"kind", "focus", "reason"}
+                or not isinstance(activity.get("kind"), str) or activity.get("kind") not in activity_kinds
+                or not isinstance(activity.get("focus"), str) or len(activity.get("focus", "").strip()) > 160
+                or not isinstance(activity.get("reason"), str) or len(activity.get("reason", "").strip()) > 160
+                or _text(activity.get("focus"), 160) is None
+                or _text(activity.get("reason"), 160) is None):
+            errors.append("self_activity_invalid")
+        elif constraints.get("self_activity_required") is not True:
+            errors.append("self_activity_not_allowed")
     if constraints.get("mandatory_receipt") is True and choice not in {"reply", "task"}:
         errors.append("mandatory_receipt_suppressed")
     if any(constraints.get(flag) is True for flag in ("explicit_request", "urgent", "direct_question")) \
@@ -312,4 +325,7 @@ def validate_brain_decision(decision: Any, context: Any, action: str | None = No
     normalized = {"attention": _text(attention, 160), "stance": _text(stance, 160),
                   "willingness": willingness if willingness in WILLINGNESS else None,
                   "choice": choice if choice in CHOICES else None, "basis_source_ids": list(refs)}
+    if isinstance(activity, Mapping):
+        normalized["self_activity"] = {"kind": activity.get("kind"),
+            "focus": _text(activity.get("focus"), 160), "reason": _text(activity.get("reason"), 160)}
     return {"ok": not errors, "errors": errors, "decision": normalized if not errors else None}

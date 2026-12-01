@@ -200,6 +200,312 @@ def _safe_agenda_result(agenda: Any, result_json: Any, result_hash: Any) -> dict
     return clean if clean == decoded else None
 
 
+_SELF_ACTIVITY_KINDS = {"continue_question", "curiosity", "explore", "draw", "rest", "wait"}
+_DEFERRED_STATUSES = {"pending", "claimed", "ready", "delivering", "delivered", "unknown", "failed", "cancelled"}
+_DEFERRED_RESULT_STATUSES = {"ready", "delivering", "delivered", "unknown", "failed", "cancelled"}
+
+
+def _verified_json(raw: Any, expected_hash: Any) -> Any | None:
+    if (not isinstance(raw, str) or len(raw) > 2_000_000
+            or not isinstance(expected_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_hash)):
+        return None
+    try:
+        value = json.loads(raw)
+        digest = hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+        return value if digest == expected_hash else None
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
+def _safe_activity_text(value: Any, limit: int = 400) -> str | None:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
+        return None
+    return value.strip()
+
+
+def _brain_row_valid(row: sqlite3.Row, scope: dict[str, str]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    try:
+        decision = json.loads(row["decision_json"])
+        outcome = json.loads(row["outcome_json"])
+        if (not isinstance(decision, dict) or not isinstance(outcome, dict)
+                or not re.fullmatch(r"act_[0-9a-f]{64}", str(row["action_id"]))):
+            return None
+        digest = hashlib.sha256(_canonical([scope, _canonical(decision), row["action"],
+                                            _canonical(outcome)]).encode("utf-8")).hexdigest()
+        if digest != row["payload_sha256"]:
+            return None
+        activity = decision.get("self_activity")
+        if (not isinstance(activity, dict) or set(activity) != {"kind", "focus", "reason"}
+                or activity.get("kind") not in _SELF_ACTIVITY_KINDS
+                or not _safe_activity_text(activity.get("focus"), 160)
+                or not _safe_activity_text(activity.get("reason"), 160)):
+            return None
+        return decision, outcome
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+
+def _verified_deferred_result(raw: Any, digest: Any) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    result = _verified_json(raw, digest)
+    if not isinstance(result, dict):
+        return None
+    # A canonical digest proves stored-byte integrity only. Semantic success is
+    # exposed separately and only when the result itself states it.
+    summary = _safe_activity_text(result.get("summary"), 400)
+    inner: dict[str, Any] = {}
+    is_json_text = False
+    text_value = result.get("text")
+    if isinstance(text_value, str) and len(text_value) <= 200_000:
+        try:
+            parsed = json.loads(text_value)
+            if isinstance(parsed, dict):
+                inner = parsed
+                is_json_text = True
+        except (ValueError, TypeError, RecursionError):
+            pass
+        if summary is None and not is_json_text:
+            summary = _safe_activity_text(text_value, 400)
+    status = inner.get("status", result.get("status"))
+    if isinstance(status, str) and not re.fullmatch(r"[a-z_]{1,40}", status):
+        status = None
+    reason = _safe_activity_text(inner.get("reason", result.get("reason")), 120)
+    if summary is None:
+        summary = next((_safe_activity_text(inner.get(key), 400) for key in
+                        ("summary", "understanding", "finding", "feeling", "source_fact_excerpt")
+                        if _safe_activity_text(inner.get(key), 400)), None)
+    source_value = inner.get("source", result.get("source", result.get("url")))
+    source = _safe_public_source(source_value)
+    finding = _safe_activity_text(inner.get("finding", result.get("finding")), 400)
+    understanding = _safe_activity_text(inner.get("understanding", result.get("understanding")), 400)
+    unknown = _safe_activity_text(inner.get("remaining_unknown", result.get("remaining_unknown")), 400)
+    excerpt = _safe_activity_text(inner.get("source_fact_excerpt", result.get("source_fact_excerpt")), 400)
+    feeling = _safe_activity_text(inner.get("feeling", result.get("feeling")), 400)
+    semantic_verified = inner.get("result_verified", result.get("result_verified"))
+    if type(semantic_verified) is not bool:
+        semantic_verified = None
+    projection: dict[str, Any] = {"integrity_verified": True}
+    if semantic_verified is not None:
+        projection["result_verified"] = semantic_verified
+    if status is not None:
+        projection["status"] = status
+    if reason:
+        projection["reason"] = reason
+    if summary:
+        projection["summary"] = summary
+    if source:
+        projection["source"] = source
+    if excerpt:
+        projection["source_fact_excerpt"] = excerpt
+    if feeling:
+        projection["feeling"] = feeling
+    if finding:
+        projection["finding"] = finding
+    if understanding:
+        projection["understanding"] = understanding
+    if unknown:
+        projection["remaining_unknown"] = unknown
+    kind = result.get("kind")
+    if kind == "outcome":
+        projection["kind"] = "outcome"
+        outcome = result.get("outcome")
+        code = result.get("code")
+        if isinstance(outcome, str) and re.fullmatch(r"[a-z_]{1,40}", outcome):
+            projection["outcome"] = outcome
+        if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,80}", code):
+            projection["code"] = code
+            projection.setdefault("reason", code)
+    elif kind == "file":
+        projection["kind"] = "file"
+        projection.setdefault("summary", "返回文件记录")
+    elif kind == "text":
+        projection["kind"] = "text"
+    return result, projection
+
+
+def _parse_utc(value: Any) -> datetime | None:
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _within_utc(value: Any, start: Any, end: Any) -> bool:
+    instant, lower, upper = _parse_utc(value), _parse_utc(start), _parse_utc(end)
+    return instant is not None and lower is not None and upper is not None and lower <= instant <= upper
+
+
+def _project_self_activity(profile: Path, route: dict[str, Any], event: sqlite3.Row | None,
+                           dice_id: str, fifo_state: str) -> dict[str, Any] | None:
+    """Project a verified owner decision and its exact Deferred task/result, if any."""
+    if event is None or fifo_state != "read" or event["state"] != "settled":
+        return None
+    run_id = event["run_id"]
+    started, ended = event["created_at"], event["settled_at"]
+    task_ref = "task." + dice_id
+    if (not isinstance(run_id, str) or not run_id or not isinstance(started, str)
+            or not isinstance(ended, str) or ended < started):
+        return None
+    ledger_path = profile / "qq-worker-state" / "accepted-ledger.sqlite"
+    brain_scope = {"channel": "private", "session_id": OWNER_SESSION,
+                   "conversation_id": str(route["master_qq"])}
+    try:
+        with closing(_safe_db(ledger_path)) as conn:
+            if not {"visible_agent_runs", "nai_brain_outcomes"} <= {
+                str(row["name"]) for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }:
+                return None
+            run = conn.execute("""SELECT run_id,task_ref,source,route,status,created_at,updated_at
+                FROM visible_agent_runs WHERE run_id=? AND task_ref=? AND source='qq_private' AND route='owner' LIMIT 1""",
+                (run_id, task_ref)).fetchone()
+            if (run is None or run["status"] in {"queued", "running"}
+                    or not _within_utc(run["created_at"], started, ended)
+                    or not _within_utc(run["updated_at"], run["created_at"], ended)):
+                return None
+            rows = conn.execute("""SELECT action_id,decision_json,action,outcome_json,recorded_at,payload_sha256
+                FROM nai_brain_outcomes WHERE channel='private' AND session_id=? AND conversation_id=?
+                  AND recorded_at>=? AND recorded_at<=? ORDER BY recorded_at LIMIT 16""",
+                (OWNER_SESSION, str(route["master_qq"]), started, ended)).fetchall()
+            valid: list[tuple[sqlite3.Row, dict[str, Any], dict[str, Any]]] = []
+            for row in rows:
+                parsed = _brain_row_valid(row, brain_scope)
+                if parsed is None:
+                    continue
+                decision, outcome = parsed
+                if (outcome.get("runId") == run_id and outcome.get("sourceTaskRef") == task_ref
+                        and _within_utc(row["recorded_at"], run["created_at"], run["updated_at"])):
+                    valid.append((row, decision, outcome))
+            if not valid:
+                return None
+            # Multiple verified decisions in one turn are possible; the latest
+            # exact decision is the final recorded self-activity for that turn.
+            row, decision, outcome = valid[-1]
+            activity = dict(decision["self_activity"])
+            details: dict[str, Any] = {"kind": activity["kind"],
+                                       "focus": activity["focus"],
+                                       "reason": activity["reason"]}
+            decision_outcome: dict[str, Any] = {}
+            outcome_status = outcome.get("status")
+            if isinstance(outcome_status, str) and re.fullmatch(r"[a-z_]{1,40}", outcome_status):
+                decision_outcome["status"] = outcome_status
+            outcome_reason = _safe_activity_text(outcome.get("reason"), 120)
+            if outcome_reason:
+                decision_outcome["reason"] = outcome_reason
+            outcome_code = outcome.get("code")
+            if isinstance(outcome_code, str) and re.fullmatch(r"[a-z_]{1,80}", outcome_code):
+                decision_outcome["code"] = outcome_code
+            if decision_outcome:
+                details["decision_outcome"] = decision_outcome
+            task_id = outcome.get("task_id", outcome.get("taskId"))
+            if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", task_id):
+                return details
+            if row["action"] != "task":
+                return details
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        return None
+
+    deferred_path = profile / "qq-worker-state" / "deferred-tasks.sqlite"
+    try:
+        with closing(_safe_db(deferred_path)) as conn:
+            if not _has_table(conn, "deferred_tasks"):
+                return details
+            cols = _columns(conn, "deferred_tasks")
+            required = {"task_id", "session_id", "bot_id", "conversation_kind", "conversation_id",
+                        "input_hash", "input_json", "status", "run_id", "result_id", "result_hash",
+                        "result_json", "receipt_state", "consumption_state", "created_at", "updated_at"}
+            if not required <= cols:
+                return details
+            task = conn.execute("""SELECT task_id,session_id,bot_id,conversation_kind,conversation_id,
+                input_hash,input_json,status,run_id,result_id,result_hash,result_json,receipt_state,
+                consumption_state,created_at,updated_at FROM deferred_tasks WHERE task_id=? LIMIT 1""",
+                (task_id,)).fetchone()
+            if task is None:
+                return details
+            raw_input = task["input_json"]
+            try:
+                input_value = json.loads(raw_input) if isinstance(raw_input, str) and len(raw_input) <= 500_000 else None
+            except (ValueError, TypeError, RecursionError):
+                input_value = None
+            input_hash = hashlib.sha256(_canonical(input_value).encode("utf-8")).hexdigest() if isinstance(input_value, dict) else None
+            if (task["session_id"] != OWNER_SESSION or task["bot_id"] != str(route["bot_qq"])
+                    or task["conversation_kind"] != "private" or task["conversation_id"] != str(route["master_qq"])
+                    or task["input_hash"] != input_hash or not isinstance(input_value, dict)
+                    or input_value.get("sourceTaskRef") != str(event["event_id"])
+                    or not _within_utc(task["created_at"], started, ended)
+                    or task["task_id"] != task_id or not isinstance(task["status"], str)
+                    or task["status"] not in _DEFERRED_STATUSES):
+                return details
+            details["task"] = {"status": task["status"],
+                               "consumption_state": task["consumption_state"]
+                               if isinstance(task["consumption_state"], str) else None}
+            if isinstance(task["receipt_state"], str) and re.fullmatch(r"[A-Z_]{1,40}", task["receipt_state"]):
+                details["task"]["receipt_state"] = task["receipt_state"]
+            result_pair = (_verified_deferred_result(task["result_json"], task["result_hash"])
+                           if task["status"] in _DEFERRED_RESULT_STATUSES
+                           else None)
+            if result_pair is not None:
+                _raw_result, projected_result = result_pair
+                details["result"] = projected_result
+            details["details"] = {key: task[key] for key in
+                ("task_id", "input_hash", "result_id", "result_hash", "run_id", "created_at", "updated_at")
+                if isinstance(task[key], str)}
+            details["details"]["source_task_ref"] = input_value["sourceTaskRef"]
+            next_activity = _next_activity_for_task(ledger_path, route, task, task_id, result_pair is not None)
+            if next_activity is not None:
+                details["next_activity"] = next_activity
+            return details
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        return details
+
+
+def _next_activity_for_task(ledger_path: Path, route: dict[str, Any], task: sqlite3.Row,
+                            task_id: str, result_verified: bool) -> dict[str, Any] | None:
+    if (not result_verified or task["status"] not in _DEFERRED_RESULT_STATUSES
+            or task["consumption_state"] != "consumed"):
+        return None
+    task_ref = "task." + task_id
+    scope = {"channel": "private", "session_id": OWNER_SESSION,
+             "conversation_id": str(route["master_qq"])}
+    try:
+        with closing(_safe_db(ledger_path)) as conn:
+            rows = conn.execute("""SELECT o.action_id,o.decision_json,o.action,o.outcome_json,o.recorded_at,o.payload_sha256
+                FROM nai_brain_outcomes o WHERE o.channel='private' AND o.session_id=? AND o.conversation_id=?
+                  AND json_valid(o.decision_json)
+                  AND CASE WHEN json_valid(o.outcome_json) THEN json_extract(o.outcome_json,'$.sourceTaskRef') END=?
+                ORDER BY o.recorded_at DESC LIMIT 16""",
+                (OWNER_SESSION, str(route["master_qq"]), task_ref)).fetchall()
+            for row in rows:
+                parsed = _brain_row_valid(row, scope)
+                if parsed is None:
+                    continue
+                decision, outcome = parsed
+                run_id = outcome.get("runId")
+                if (outcome.get("sourceTaskRef") != task_ref or not isinstance(run_id, str)
+                        or not _within_utc(row["recorded_at"], task["created_at"], task["updated_at"])):
+                    continue
+                run = conn.execute("""SELECT status,created_at,updated_at FROM visible_agent_runs
+                    WHERE run_id=? AND task_ref=? AND source='qq_private' AND route='owner' LIMIT 1""",
+                    (run_id, task_ref)).fetchone()
+                if (run is None or run["status"] not in {"completed", "silent"}
+                        or not _within_utc(run["created_at"], task["created_at"], row["recorded_at"])
+                        or not _within_utc(row["recorded_at"], run["created_at"], run["updated_at"])
+                        or (_parse_utc(task["updated_at"]) is None
+                            or _parse_utc(task["updated_at"]) < _parse_utc(row["recorded_at"]))):
+                    continue
+                activity = decision.get("self_activity")
+                if not isinstance(activity, dict) or activity.get("kind") not in _SELF_ACTIVITY_KINDS:
+                    continue
+                return {"kind": activity["kind"], "focus": activity["focus"], "reason": activity["reason"]}
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        return None
+    return None
+
+
 def _safe_reason(value: Any) -> str | None:
     allowed = {"model_execution_failed", "source_changed", "link_discovery", "no_relevant_link",
                "clue_reviewed", "source_unreadable", "source_changed_before_finish", "stale",
@@ -346,6 +652,44 @@ def _event_rows(conn: sqlite3.Connection, scope: str, event_ids: list[str]) -> t
         return {}, "unavailable"
 
 
+def _standalone_decisions(conn: sqlite3.Connection, route: dict[str, Any], run: sqlite3.Row,
+                          dice_id: str) -> list[dict[str, Any]]:
+    """Verify native close decisions even when no transport action row exists.
+
+    The exact task evidence, scope, payload digest and run's time window must
+    all agree. These are decisions, not fabricated transport receipts.
+    """
+    if not _has_table(conn, "nai_brain_outcomes"):
+        return []
+    scope = {"channel": "private", "session_id": OWNER_SESSION,
+             "conversation_id": str(route["master_qq"])}
+    rows = conn.execute("""SELECT action_id,action,decision_json,outcome_json,payload_sha256,recorded_at
+        FROM nai_brain_outcomes WHERE channel='private' AND session_id=? AND conversation_id=?
+        AND recorded_at>=? AND recorded_at<=? AND json_valid(decision_json)
+        AND EXISTS (SELECT 1 FROM json_each(decision_json,'$.basis_source_ids') WHERE value=?)
+        ORDER BY recorded_at LIMIT 8""", (OWNER_SESSION, str(route["master_qq"]),
+            run["created_at"], run["updated_at"], "task-result:" + dice_id)).fetchall()
+    verified = []
+    for row in rows:
+        try:
+            decision, outcome = json.loads(row["decision_json"]), json.loads(row["outcome_json"])
+            digest = hashlib.sha256(_canonical([scope, _canonical(decision), row["action"],
+                                               _canonical(outcome)]).encode("utf-8")).hexdigest()
+            expected = {"silent": "silent", "reply": "accepted", "task": "accepted"}.get(row["action"])
+            if (digest != row["payload_sha256"] or expected is None or outcome.get("status") != expected
+                    or decision.get("choice") != row["action"]
+                    or not re.fullmatch(r"act_[0-9a-f]{64}", str(row["action_id"]))
+                    or decision.get("willingness") not in _WILLINGNESS
+                    or any(not isinstance(decision.get(k), str) or len(decision[k]) > 160 for k in ("attention", "stance"))):
+                continue
+            verified.append({"choice": decision["choice"], "attention": decision["attention"],
+                             "stance": decision["stance"], "willingness": decision["willingness"],
+                             "recorded_at": row["recorded_at"], "source": "same-task-scoped-brain-outcome"})
+        except (ValueError, TypeError, KeyError):
+            continue
+    return verified
+
+
 def _actions_for_event(profile: Path, route: dict[str, Any], event: sqlite3.Row | None,
                        dice_id: str, fifo_state: str) -> dict[str, Any]:
     src = _source("accepted-ledger.sqlite", "visible_agent_runs/actions + nai_brain_outcomes")
@@ -414,7 +758,8 @@ def _actions_for_event(profile: Path, route: dict[str, Any], event: sqlite3.Row 
             state = "recorded" if projected else "failed" if failed_run else "unrecorded"
             return {"state": state, "run_id": run_id, "run_status": run["status"],
                     "delivery_status": run["delivery_status"], "run_created_at": run["created_at"],
-                    "run_updated_at": run["updated_at"], "actions": projected, "source": src}
+                    "run_updated_at": run["updated_at"], "actions": projected,
+                    "decisions": _standalone_decisions(conn, route, run, dice_id), "source": src}
     except (OSError, sqlite3.Error, ValueError):
         return {"state": "unavailable", "run_id": run_id, "source": src}
 
@@ -486,6 +831,52 @@ def _project_runtime(project: Path, profile: Path, day: str, configured: bool | 
                                  "wake_event": "FIFO recovery settles interrupted internal work; it does not replay it",
                                  "attempt_count": "not persisted per dice"},
                 "remaining_today": "unknown", "source": src}
+
+
+def _day_grid(day: str, rolls: list[dict[str, Any]], rules: dict[str, Any], *,
+              now: datetime | None = None, readable: bool = True) -> dict[str, Any]:
+    """Scheduled opportunities, never synthetic dice or inferred wake events."""
+    start = datetime.combine(date.fromisoformat(day), datetime.min.time(), _UTC8)
+    now = now or datetime.now(_UTC8)
+    by_slot: dict[int, list[str]] = {}
+    unmatched = 0
+    for roll in rolls:
+        try:
+            at = datetime.fromisoformat(roll["slot_start"].replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                raise ValueError("timezone_required")
+            seconds = (at - start).total_seconds()
+            if seconds < 0 or seconds >= 86400 or seconds % 600:
+                raise ValueError("not_a_day_slot")
+            by_slot.setdefault(int(seconds // 600), []).append(roll["dice_id"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            unmatched += 1
+    slots = []
+    for i in range(144):
+        at = start + timedelta(minutes=i * 10)
+        ids = by_slot.get(i, [])
+        state = ("conflict" if len(ids) > 1 else "recorded" if ids else
+                 "future" if at > now else "missing" if readable else "unavailable")
+        slots.append({"index": i, "at": at.isoformat(), "state": state, "dice_ids": ids})
+    rates = {}
+    for rule in [*rules.get("history", []), rules]:
+        points = rule.get("points")
+        if (type(rule.get("version")) is int and isinstance(points, list)
+                and all(type(p) is int and 2 <= p <= 19 for p in points)
+                and len(set(points)) == len(points)):
+            rates[rule["version"]] = (len(points) + 2) / 20
+    unknown = sum(roll.get("rules_version") not in rates for roll in rolls)
+    current = rates.get(rules.get("version")) if rules.get("state") == "recorded" else None
+    return {"interval_minutes": 10, "planned_opportunities": 144,
+            "schedule_basis": "companion_internal_turns/v1: UTC-aligned ten-minute slots",
+            "slots": slots, "saved_rolls": len(rolls), "unmatched_rolls": unmatched,
+            "wake_hits": sum(roll.get("woke") is True for roll in rolls),
+            "expectation": {
+                "saved_rolls_expected_hits": None if unknown else round(sum(rates[r["rules_version"]] for r in rolls), 4),
+                "unknown_rule_rolls": unknown,
+                "current_rule_full_day_expected_hits": None if current is None else round(144 * current, 4),
+                "full_day_condition": "仅假设全天144次均投出且始终使用当前规则；不是当天实际唤醒次数或历史规则统计"},
+            "missing_meaning": "该时段没有已保存投点，不等于奈没有醒来"}
 
 
 def wake_history(project: str | Path, profile: str | Path, day: str | None = None) -> tuple[int, dict[str, Any]]:
@@ -623,14 +1014,18 @@ def wake_history(project: str | Path, profile: str | Path, day: str | None = Non
                                "created_at": fifo["created_at"], "settled_at": fifo["settled_at"],
                                "source": _source("companion-events.sqlite", "companion_event_fifo exact owner scope")}
                 action = _actions_for_event(profile_path, route, fifo, str(row["dice_id"]), fifo_read)
+                activity = _project_self_activity(profile_path, route, fifo, str(row["dice_id"]), fifo_read)
                 agenda = agenda_map.get(event_id, {"state": "unavailable", "count": 0, "items": []}) if event_id else {"state": "unavailable"}
                 internal = _internal_result(event_conn, event_id) if event_id else {"state": "unavailable"}
+            if woke is False or woke is None:
+                activity = None
             rolls.append({"dice_id": row["dice_id"], "local_date": row["local_date"], "slot_id": row["slot_id"],
                           "slot_start": row["slot_start"], "point": int(row["point"]), "outcome": outcome,
                           "woke": woke, "rules_version": row["rules_version"],
                           "before_mood": row["before_mood"], "after_mood": row["after_mood"],
                           "mood_version": int(row["mood_version"]), "created_at": row["created_at"],
                           "trigger": trigger, "action": action, "internal_result": internal, "agenda": agenda,
+                          "activity": activity,
                           "source": _source("companion-events.sqlite", "companion_mood_dice")})
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
         errors.append("event_store_unavailable")
@@ -652,6 +1047,7 @@ def wake_history(project: str | Path, profile: str | Path, day: str | None = Non
         status = "partial"
     return 200, {"schema": schema, "status": status, "timezone": _TIMEZONE, "day": target_day,
                  "rules": rules, "schedule": schedule, "rolls": rolls,
+                 "day_grid": _day_grid(target_day, rolls, rules, readable="event_store_unavailable" not in errors),
                  "coverage": {"rules": rules.get("state"), "dice": "recorded" if rolls else "unrecorded" if not errors else "unavailable",
                               "trigger": "unavailable" if fifo_read != "read" else "scoped_fifo_read",
                               "action": "exact-owner-only", "internal_result": "optional-same-trigger-table",

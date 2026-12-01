@@ -13,7 +13,7 @@ _WILLINGNESS = {"willing", "reluctant", "unwilling", "undecided"}
 _OUTCOME_ALIASES = {"receiptId": "receipt_id", "taskId": "task_id", "resultRef": "result_ref",
                     "messageId": "message_id", "attemptId": "attempt_id", "sentNow": "sent_now",
                     "sendState": "send_state"}
-_OUTCOME_FIELDS = {"status", "effect", "receipt_id", "task_id", "result_ref", "message_id", "attempt_id", "sent_now", "send_state"}
+_OUTCOME_FIELDS = {"status", "effect", "receipt_id", "task_id", "result_ref", "message_id", "attempt_id", "sent_now", "send_state", "runId", "sourceTaskRef"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -40,7 +40,7 @@ def _scope(value: Any) -> dict[str, str]:
 
 
 def _decision(value: Any) -> dict[str, Any]:
-    if not isinstance(value, Mapping) or set(value) - {"attention", "stance", "willingness", "choice", "basis_source_ids"}:
+    if not isinstance(value, Mapping) or set(value) - {"attention", "stance", "willingness", "choice", "basis_source_ids", "self_activity"}:
         raise ValueError("brain_outcome_decision_invalid")
     attention, stance = _text(value.get("attention"), 160), _text(value.get("stance"), 160)
     willingness, choice, refs = value.get("willingness"), value.get("choice"), value.get("basis_source_ids")
@@ -48,8 +48,19 @@ def _decision(value: Any) -> dict[str, Any]:
             or not isinstance(refs, list) or len(refs) > 8
             or any(not _text(ref, 160) for ref in refs) or len(set(refs)) != len(refs)):
         raise ValueError("brain_outcome_decision_invalid")
-    return {"attention": attention, "stance": stance, "willingness": willingness,
-            "choice": choice, "basis_source_ids": [ref.strip() for ref in refs]}
+    result = {"attention": attention, "stance": stance, "willingness": willingness,
+              "choice": choice, "basis_source_ids": [ref.strip() for ref in refs]}
+    if "self_activity" in value:
+        activity = value.get("self_activity")
+        kinds = {"continue_question", "curiosity", "explore", "draw", "rest", "wait"}
+        if (not isinstance(activity, Mapping) or set(activity) != {"kind", "focus", "reason"}
+                or not isinstance(activity.get("kind"), str) or activity.get("kind") not in kinds
+                or not _text(activity.get("focus"), 160)
+                or not _text(activity.get("reason"), 160)):
+            raise ValueError("brain_outcome_decision_invalid")
+        result["self_activity"] = {"kind": activity["kind"], "focus": _text(activity["focus"], 160),
+                                    "reason": _text(activity["reason"], 160)}
+    return result
 
 
 def _outcome(value: Any) -> dict[str, Any]:
@@ -65,7 +76,7 @@ def _outcome(value: Any) -> dict[str, Any]:
                 raise ValueError("brain_outcome_result_invalid")
             result[key] = item_value
         else:
-            item = _text(item_value, 240 if key == "effect" else 160)
+            item = _text(item_value, 240 if key == "effect" else 200 if key == "sourceTaskRef" else 160)
             if not item:
                 raise ValueError("brain_outcome_result_invalid")
             result[key] = item

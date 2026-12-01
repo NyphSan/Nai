@@ -71,13 +71,19 @@ def grow(project, root, scope, payload=None):
                     item = store.get_candidate(conn, scope, cid)
                     terms = payload.get("trigger_terms")
                     summary = payload.get("summary")
-                    if (item is None or not isinstance(summary, str) or not summary.strip() or len(summary) > 240
-                            or not isinstance(terms, list) or len(terms) > 4
-                            or any(not isinstance(term, str) or not 2 <= len(term.strip()) <= 32 for term in terms)):
+                    if item is None or not isinstance(summary, str) or not summary.strip() or len(summary) > 240:
                         return 400, {"error": "invalid_revision"}
-                    applicability = {**item["applicability"], "trigger_terms": list(dict.fromkeys(term.strip() for term in terms))}
-                    applicability.pop("trial_marker", None)
-                    replacement = {"summary": summary.strip(), "applicability": applicability}
+                    if item["kind"] == "acquired_self":
+                        if "trigger_terms" in payload:
+                            return 400, {"error": "acquired_self_correction_shape_invalid"}
+                        replacement = {"summary": summary.strip()}
+                    else:
+                        if (not isinstance(terms, list) or len(terms) > 4
+                                or any(not isinstance(term, str) or not 2 <= len(term.strip()) <= 32 for term in terms)):
+                            return 400, {"error": "invalid_revision"}
+                        applicability = {**item["applicability"], "trigger_terms": list(dict.fromkeys(term.strip() for term in terms))}
+                        applicability.pop("trial_marker", None)
+                        replacement = {"summary": summary.strip(), "applicability": applicability}
                 result = store.review_candidate(conn, scope, cid, expected_revision=revision, actor="master",
                                                 action=action, replacement=replacement)
         return 200, result

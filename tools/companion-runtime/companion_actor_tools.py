@@ -25,15 +25,32 @@ DECISION_PROPERTIES = {
     "choice": {"type": "string", "enum": ["reply", "silent", "task", "continue_learning", "stop_learning"]},
     "basis_source_ids": {"type": "array", "maxItems": 8, "uniqueItems": True,
                           "items": {"type": "string", "minLength": 1, "maxLength": 200}},
+    "self_activity": {"type": "object", "properties": {
+        "kind": {"type": "string", "enum": ["continue_question", "curiosity", "explore", "draw", "rest", "wait"]},
+        "focus": {"type": "string", "maxLength": 160},
+        "reason": {"type": "string", "maxLength": 160}},
+        "required": ["kind", "focus", "reason"], "additionalProperties": False},
 }
-DECISION_SCHEMA = {"type": "object", "description": "只含简短决策元数据，不是QQ正文或思维链；basis_source_ids必须来自当前brain_context。",
+DECISION_BASE = set(DECISION_PROPERTIES) - {"self_activity"}
+DECISION_SCHEMA = {"type": "object", "description": "只含简短决策元数据，不是QQ正文或思维链；basis_source_ids必须来自当前brain_context。mood_wake现场另要求self_activity。",
                    "properties": DECISION_PROPERTIES,
-                   "required": list(DECISION_PROPERTIES), "additionalProperties": False}
+                   "required": sorted(DECISION_BASE), "additionalProperties": False}
 
 
 def _valid_decision(value):
-    return (isinstance(value, dict) and set(value) == set(DECISION_PROPERTIES)
-            and all(isinstance(value.get(key), str) and len(value[key]) <= 160
+    if not isinstance(value, dict) or set(value) not in (DECISION_BASE, set(DECISION_PROPERTIES)):
+        return False
+    if "self_activity" in value:
+        activity = value["self_activity"]
+        if (not isinstance(activity, dict) or set(activity) != {"kind", "focus", "reason"}
+                or not isinstance(activity.get("kind"), str)
+                or activity.get("kind") not in {"continue_question", "curiosity", "explore", "draw", "rest", "wait"}
+                or not isinstance(activity.get("focus"), str) or not activity["focus"].strip()
+                or len(activity["focus"]) > 160 or not isinstance(activity.get("reason"), str)
+                or not activity["reason"].strip() or len(activity["reason"]) > 160
+                or any(ord(char) < 32 or ord(char) == 127 for char in activity["focus"]+activity["reason"])):
+            return False
+    return (all(isinstance(value.get(key), str) and len(value[key]) <= 160
                     and not any(ord(char) < 32 for char in value[key]) for key in ("attention", "stance"))
             and value.get("willingness") in {"willing", "reluctant", "unwilling", "undecided"}
             and value.get("choice") in {"reply", "silent", "task", "continue_learning", "stop_learning"}

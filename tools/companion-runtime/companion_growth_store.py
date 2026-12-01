@@ -34,7 +34,7 @@ MAX_ACQUIRED_SELF_JSON = 900
 MAX_ACQUIRED_SELF_ITEMS = 3
 MAX_ACQUIRED_SELF_STATEMENT = 400
 MAX_ACQUIRED_SELF_EVIDENCE = 6
-SELF_GROWTH_RELEASED = False
+SELF_GROWTH_RELEASED = True
 _SCOPE_FIELDS = ("personaId", "sessionId", "kind", "conversationId", "botId")
 _LOW_IMPACT_KINDS = {"expression", "style", "format", "topic", "habit"}
 _ACTIONS = {"retain", "reject", "modify", "withdraw", "trial", "delete"}
@@ -448,6 +448,20 @@ def _cas_action(connection: sqlite3.Connection, scope: dict[str, Any], candidate
                 raise GrowthStoreError("kind_invalid")
             if not isinstance(applicability, dict) or len(_json(applicability)) > MAX_APPLICABILITY_JSON:
                 raise GrowthStoreError("applicability_invalid")
+            if row[3] == "acquired_self":
+                if kind != "acquired_self" or applicability != json.loads(row[4]):
+                    raise GrowthStoreError("acquired_self_correction_shape_invalid")
+                prior_self = metadata.get("self_state")
+                if not isinstance(prior_self, dict):
+                    raise GrowthStoreError("acquired_self_state_invalid")
+                corrected_self = {key: prior_self.get(key) for key in
+                    ("dimension", "statement", "previous_understanding", "applicability",
+                     "counterevidence", "visibility", "stability")}
+                corrected_self.update(statement=summary.strip(), previous_understanding=row[2])
+                metadata["self_state"] = {**prior_self, **_validate_acquired_self_proposal(corrected_self)}
+                metadata["owner_corrected"] = True
+                # A new revision does not inherit evidence of using the old wording.
+                use_count = 0
             if row[3] == "memory" and row[6] in {"candidate", "trial"}:
                 # A direct owner correction gives a safe candidate one bounded
                 # retrial; it does not promote it to permanent retention.
@@ -484,6 +498,8 @@ def _cas_action(connection: sqlite3.Connection, scope: dict[str, Any], candidate
             trial_started=stamp
             trial_deadline=_stamp(_now(stamp)+timedelta(days=TRIAL_DAYS))
             use_count=0
+        if kind == "acquired_self":
+            trial_deadline = None
         if action == "modify":
             metadata["semantic_kind"]=kind.strip()
         revision = expected_revision + 1
@@ -616,7 +632,8 @@ def weekly_curate(connection: sqlite3.Connection, scope: dict[str, Any], *, now:
         # Trials stop collecting evidence at five actual uses or seven days and
         # require owner review; they are never silently promoted by a scheduler.
         trial_rows = connection.execute("""SELECT candidate_id,revision,use_count,trial_started_at
-            FROM growth_candidates WHERE scope_key=? AND state='trial' AND review_required=0""",(scope_key,)).fetchall()
+            FROM growth_candidates WHERE scope_key=? AND state='trial' AND review_required=0
+              AND kind<>'acquired_self'""",(scope_key,)).fetchall()
         for candidate_id,revision,use_count,started in trial_rows:
             if use_count >= TRIAL_USES or (started and _now(stamp) >= _now(started)+timedelta(days=TRIAL_DAYS)):
                 new_revision=revision+1
@@ -627,7 +644,7 @@ def weekly_curate(connection: sqlite3.Connection, scope: dict[str, Any], *, now:
                     (scope_key,candidate_id,new_revision,"trial_complete_review","system",_json(_revision_snapshot(updated)),stamp))
         rows = connection.execute("""SELECT candidate_id,revision,mention_count,last_mention_at,created_at
             FROM growth_candidates WHERE scope_key=? AND protected=0 AND commitment=0 AND state IN ('candidate','trial')
-              AND review_required=0 AND (mention_count>0 OR use_count>0) ORDER BY mention_count DESC,
+              AND kind<>'acquired_self' AND review_required=0 AND (mention_count>0 OR use_count>0) ORDER BY mention_count DESC,
               CASE WHEN state='trial' THEN 0 ELSE 1 END,
               COALESCE(last_mention_at,created_at) DESC,candidate_id LIMIT ?""",(scope_key,limit)).fetchall()
         promoted=[]
@@ -659,7 +676,8 @@ def decay_candidates(connection: sqlite3.Connection, scope: dict[str, Any], *, n
     scope_key, _ = normalize_scope(scope)
     instant=_now(now)
     rows=connection.execute("""SELECT candidate_id,COALESCE(last_mention_at,created_at),decay_weight
-        FROM growth_candidates WHERE scope_key=? AND state='retained' AND protected=0 AND commitment=0""",(scope_key,)).fetchall()
+        FROM growth_candidates WHERE scope_key=? AND state='retained' AND protected=0 AND commitment=0
+          AND kind<>'acquired_self'""",(scope_key,)).fetchall()
     updates=[]
     for candidate_id,last,old_weight in rows:
         weight=_effective_decay_weight(last,instant)
@@ -815,25 +833,32 @@ def persist_acquired_self(connection: sqlite3.Connection, scope: dict[str, Any],
                           evidence_refs: list[dict[str, str]], proposal: dict[str, Any],
                           state_id: str | None = None, expected_revision: int | None = None,
                           persona_visibility_verified: bool = False,
+                          role_card_sha256: str | None = None,
+                          sharing_policy: str | None = None,
                           now: str | datetime | None = None) -> dict[str, Any]:
     """Persist one validated personal-state revision in the existing growth tables.
 
     The caller must bind the proposal to real, same-scope source records first.
-    `persona_visibility_verified` is a host-side proof flag, never model output;
-    callers may set it only after independently verifying a safe public source.
+    `persona_visibility_verified` records host authorization for derived self
+    under the current sharing policy. It is not proof that a source was public;
+    semantic abstraction belongs to reflection and original facts stay scoped.
     """
     if not SELF_GROWTH_RELEASED:
         raise GrowthStoreError("acquired_self_not_released")
+    if role_card_sha256 is not None and (not isinstance(role_card_sha256, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", role_card_sha256)):
+        raise GrowthStoreError("acquired_self_role_hash_invalid")
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("connection must be sqlite3.Connection")
     scope_key, _ = normalize_scope(scope)
     state = _validate_acquired_self_proposal(proposal)
+    if state["visibility"] == "persona" and (sharing_policy != "nai-derived-self-v1"
+            or state["dimension"] not in {"understanding", "preference", "expression"}):
+        raise GrowthStoreError("acquired_self_sharing_policy_invalid")
     if type(persona_visibility_verified) is not bool:
         raise GrowthStoreError("acquired_self_visibility_invalid")
     if state["visibility"] == "persona" and not persona_visibility_verified:
         raise GrowthStoreError("acquired_self_visibility_unverified")
-    if state["stability"] == "established" and len(evidence_refs) < 2:
-        raise GrowthStoreError("acquired_self_established_needs_independent_evidence")
     if (not isinstance(evidence_refs, list) or not 1 <= len(evidence_refs) <= MAX_ACQUIRED_SELF_EVIDENCE
             or any(not isinstance(ref, dict) or set(ref) != {"event_id", "source_hash"}
                    or not isinstance(ref["event_id"], str) or not ref["event_id"]
@@ -862,7 +887,7 @@ def persist_acquired_self(connection: sqlite3.Connection, scope: dict[str, Any],
         raise GrowthStoreError("proposal_before_source")
     if state_id is None:
         state_id = hashlib.sha256(
-            f"acquired-self\0{scope_key}\0{state['dimension']}\0{source_event_id}\0{source_hash}".encode("utf-8")
+            f"acquired-self\0{scope_key}\0{state['dimension']}\0{source_event_id}\0{source_hash}\0{state['statement']}".encode("utf-8")
         ).hexdigest()[:32]
     ensure_growth_schema(connection)
     connection.execute("BEGIN IMMEDIATE")
@@ -873,17 +898,20 @@ def persist_acquired_self(connection: sqlite3.Connection, scope: dict[str, Any],
                 raise GrowthStoreError("acquired_self_initial_revision_invalid")
             self_state = {key: state[key] for key in state}
             self_state["persona_visibility_verified"] = persona_visibility_verified
+            self_state["sharing_policy"] = sharing_policy
             metadata = {"actor_id": "nai", "source_plugin": "acquired_self",
                         "source_event_kind": primary_event.get("event_kind"),
                         "source_event_id": source_event_id, "source_hash": source_hash,
                         "evidence_refs": [ref for ref in normalized_refs if ref["event_id"] != source_event_id],
                         "semantic_kind": "acquired_self", "reflection_kind": "acquired_self",
                         "self_state": self_state}
+            if role_card_sha256 is not None:
+                metadata["role_card_sha256"] = role_card_sha256
             stored_state = "trial" if state["stability"] == "tentative" else "retained"
             if stored_state == "retained" and len({ref["event_id"] for ref in normalized_refs}) < 2:
                 raise GrowthStoreError("acquired_self_established_needs_independent_evidence")
             trial_started = stamp if stored_state == "trial" else None
-            trial_deadline = _stamp(_now(stamp) + timedelta(days=TRIAL_DAYS)) if trial_started else None
+            trial_deadline = None  # Tentative self is revisable, not a seven-day trial.
             connection.execute("""INSERT INTO growth_candidates(scope_key,candidate_id,source_event_id,source_hash,
                 revision,summary,kind,applicability_json,metadata_json,state,protected,protection_reason,
                 created_at,updated_at,trial_started_at,trial_deadline,use_count,mention_count,last_mention_at,
@@ -903,7 +931,7 @@ def persist_acquired_self(connection: sqlite3.Connection, scope: dict[str, Any],
         try:
             metadata = json.loads(row[5])
             current_self = metadata["self_state"]
-            current_refs = [{"event_id": row[0] and metadata["source_event_id"],
+            current_refs = [{"event_id": metadata["source_event_id"],
                              "source_hash": metadata["source_hash"]}]
             current_refs.extend(metadata.get("evidence_refs", []))
         except (TypeError, KeyError, json.JSONDecodeError) as exc:
@@ -934,13 +962,16 @@ def persist_acquired_self(connection: sqlite3.Connection, scope: dict[str, Any],
         new_revision = row[1] + 1
         new_self = {key: state[key] for key in state}
         new_self["persona_visibility_verified"] = persona_visibility_verified
+        new_self["sharing_policy"] = sharing_policy
         metadata["self_state"] = new_self
+        if role_card_sha256 is not None:
+            metadata["role_card_sha256"] = role_card_sha256
         metadata["evidence_refs"] = [ref for ref in merged_refs if ref["event_id"] != metadata["source_event_id"]]
         stored_state = "trial" if state["stability"] == "tentative" else "retained"
         if stored_state == "retained" and len({ref["event_id"] for ref in merged_refs}) < 2:
             raise GrowthStoreError("acquired_self_established_needs_independent_evidence")
         trial_started = stamp if stored_state == "trial" else row[9]
-        trial_deadline = _stamp(_now(stamp) + timedelta(days=TRIAL_DAYS)) if stored_state == "trial" else None
+        trial_deadline = None  # Self revisions remain available until corrected or withdrawn.
         connection.execute("""UPDATE growth_candidates SET revision=?,summary=?,applicability_json=?,metadata_json=?,
             state=?,updated_at=?,trial_started_at=?,trial_deadline=?,use_count=0,review_required=0
             WHERE scope_key=? AND candidate_id=?""",
@@ -966,11 +997,12 @@ def read_acquired_self(root: str | Path, *, target_scope: dict[str, Any],
     This function is read-only: it never ensures/creates schema. Cross-scope rows
     are included only when stored as verified persona-visible states.
     """
-    if (not isinstance(situation, str) or not situation.strip() or len(situation) > 500
+    if (not isinstance(situation, str) or not situation.strip()
             or (speaker_class is not None and (not isinstance(speaker_class, str) or len(speaker_class) > 80))
             or type(max_chars) is not int or not 100 <= max_chars <= MAX_ACQUIRED_SELF_JSON
             or type(limit) is not int or not 1 <= limit <= MAX_ACQUIRED_SELF_ITEMS):
         raise GrowthStoreError("acquired_self_read_invalid")
+    situation = situation.strip()[:500]
     target_key, target_json = normalize_scope(target_scope)
     target_norm = json.loads(target_json)
     if not isinstance(authorized_source_scopes, list) or not 1 <= len(authorized_source_scopes) <= 12:
@@ -999,41 +1031,64 @@ def read_acquired_self(root: str | Path, *, target_scope: dict[str, Any],
             for item in candidates:
                 if item.get("kind") != "acquired_self" or item.get("state") not in {"trial", "retained"}:
                     continue
-                if item.get("review_required") or not item.get("recallable"):
+                if item.get("review_required"):
                     continue
                 metadata = item.get("metadata")
                 self_state = metadata.get("self_state") if isinstance(metadata, dict) else None
                 if not isinstance(self_state, dict):
+                    continue
+                try:
+                    base_event_id = metadata["source_event_id"]
+                    base_hash = metadata["source_hash"]
+                    _validate_source(connection, scope_key, base_event_id, base_hash)
+                    evidence_refs = metadata.get("evidence_refs", [])
+                    if not isinstance(evidence_refs, list) or len(evidence_refs) >= MAX_ACQUIRED_SELF_EVIDENCE:
+                        continue
+                    for ref in evidence_refs:
+                        if not isinstance(ref, dict) or set(ref) != {"event_id", "source_hash"}:
+                            raise GrowthStoreError("acquired_self_evidence_invalid")
+                        _validate_source(connection, scope_key, ref["event_id"], ref["source_hash"])
+                except (KeyError, TypeError, GrowthStoreError):
                     continue
                 visibility = self_state.get("visibility")
                 if visibility not in _SELF_VISIBILITIES:
                     continue
                 if scope_key != target_key and (visibility != "persona" or self_state.get("persona_visibility_verified") is not True):
                     continue
-                if visibility == "persona" and self_state.get("persona_visibility_verified") is not True:
+                if visibility == "persona" and (self_state.get("persona_visibility_verified") is not True
+                        or self_state.get("sharing_policy") != "nai-derived-self-v1"
+                        or self_state.get("dimension") not in {"understanding", "preference", "expression"}):
                     continue
                 if self_state.get("dimension") not in _SELF_DIMENSIONS or self_state.get("stability") not in _SELF_STABILITIES:
-                    continue
-                if item["state"] == "trial" and (item.get("use_count", 0) >= TRIAL_USES
-                        or (item.get("trial_deadline") and _now() >= _now(item["trial_deadline"]))):
                     continue
                 applicability = self_state.get("applicability")
                 if not isinstance(applicability, dict):
                     continue
                 speaker_classes = applicability.get("speaker_classes", [])
-                if speaker_classes and speaker_class not in speaker_classes:
+                if speaker_classes and speaker_class is not None and speaker_class not in speaker_classes:
                     continue
-                # Applicability conditions are kept as model-visible constraints;
-                # the bounded reader does not pretend literal cue hits prove relevance.
+                situation_folded = situation.casefold()
+                exclusions = applicability.get("exclude_cues", [])
+                if any(cue.casefold() in situation_folded for cue in exclusions):
+                    continue
+                include_cues = applicability.get("include_cues", [])
+                situation_tags = applicability.get("situations", [])
+                relevance = sum(1 for cue in include_cues + situation_tags
+                                if cue.casefold() in situation_folded)
+                revision_row = connection.execute("""SELECT created_at FROM growth_revisions
+                    WHERE scope_key=? AND candidate_id=? AND revision=?""",
+                    (scope_key, item["candidate_id"], item["revision"])).fetchone()
+                if revision_row is None:
+                    continue
                 item_out = {"state_id": item["candidate_id"], "revision": item["revision"],
                             "dimension": self_state["dimension"], "statement": item["summary"],
                             "applicability": applicability, "stability": self_state["stability"],
-                            "visibility": visibility, "_updated_at": item["updated_at"]}
+                            "visibility": visibility, "_relevance": relevance,
+                            "_updated_at": revision_row[0]}
                 gathered.append(item_out)
-        gathered.sort(key=lambda item: (item["stability"] != "established", item["_updated_at"], item["state_id"]),
-                      reverse=False)
-        # Prefer established entries, then the most recently revised within each class.
-        gathered.sort(key=lambda item: (item["stability"] == "established", item["_updated_at"]), reverse=True)
+        # Prefer established and situation-matching states, then recent revisions.
+        gathered.sort(key=lambda item: (item["stability"] == "established", item["_relevance"],
+                                        item["_updated_at"]), reverse=True)
         items = []
         for item in gathered:
             if any(existing["state_id"] == item["state_id"] and existing["revision"] >= item["revision"]
